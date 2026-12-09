@@ -8,6 +8,8 @@ use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 
+mod update;
+
 #[derive(Parser)]
 #[command(name = "kura", version, about = "Kura file browser")]
 struct Args {
@@ -37,6 +39,23 @@ enum Cmd {
         #[arg(default_value = ".")]
         path: PathBuf,
     },
+    /// Update Kura from the repo's main branch (rebuilds the kura-git package).
+    Update {
+        /// Only check; exit code 10 means an update is available.
+        #[arg(long)]
+        check: bool,
+        /// With --check: send a desktop notification if an update is available.
+        #[arg(long, requires = "check")]
+        notify: bool,
+        /// Install even if already up to date.
+        #[arg(long)]
+        force: bool,
+        /// Don't ask pacman for confirmation (sudo may still prompt).
+        #[arg(long, short = 'y')]
+        yes: bool,
+    },
+    /// Open the Kura window.
+    Ui,
 }
 
 fn call(socket: &PathBuf, call: Call) -> Result<serde_json::Value> {
@@ -61,10 +80,51 @@ fn abs(p: PathBuf) -> Result<PathBuf> {
     Ok(std::fs::canonicalize(&p).unwrap_or(std::env::current_dir()?.join(p)))
 }
 
+/// Launch the QML front end through quickshell. KURA_QML_DIR overrides the
+/// installed location (useful from a checkout: KURA_QML_DIR=app/kura).
+fn ui() -> Result<()> {
+    use std::os::unix::process::CommandExt;
+    let dir = std::env::var_os("KURA_QML_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("/usr/share/kura/qml"));
+    let shell = dir.join("shell.qml");
+    if !shell.exists() {
+        bail!("{} not found (set KURA_QML_DIR)", shell.display());
+    }
+    let err = std::process::Command::new("quickshell")
+        .arg("-p")
+        .arg(&shell)
+        .exec();
+    bail!("starting quickshell: {err}")
+}
+
 fn main() -> Result<()> {
     let args = Args::parse();
     let socket = args.socket.unwrap_or_else(kura_proto::default_socket_path);
     let v = match args.cmd {
+        Cmd::Update {
+            check,
+            notify,
+            force,
+            yes,
+        } => {
+            let status = update::check()?;
+            println!("{}", update::describe(&status));
+            if check {
+                if notify {
+                    update::notify(&status);
+                }
+                if status != update::Status::UpToDate {
+                    std::process::exit(update::EXIT_UPDATE_AVAILABLE);
+                }
+                return Ok(());
+            }
+            if status == update::Status::UpToDate && !force {
+                return Ok(());
+            }
+            return update::install(yes);
+        }
+        Cmd::Ui => return ui(),
         Cmd::Ping => call(&socket, Call::Ping)?,
         Cmd::Ls { path, all } => call(
             &socket,

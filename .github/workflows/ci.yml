@@ -27,3 +27,29 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y libegl1 libgl1 libxkbcommon0 libfontconfig1
       - run: pip install PySide6-Essentials
       - run: make test-qml PY=python
+
+  # Builds and installs the real kura-git package on Arch, from this branch,
+  # the same way `kura update` does on the user's machine.
+  arch-package:
+    runs-on: ubuntu-latest
+    container: archlinux:base-devel
+    steps:
+      - name: Install build deps
+        run: pacman -Syu --noconfirm --needed git cargo quickshell qt6-declarative qt6-wayland
+      - uses: actions/checkout@v4
+      - name: makepkg as an unprivileged user
+        env:
+          KURA_BRANCH: ${{ github.head_ref || github.ref_name }}
+        run: |
+          useradd -m builder
+          cp -r packaging/arch /home/builder/pkg
+          chown -R builder /home/builder/pkg
+          su builder -c "cd ~/pkg && KURA_BRANCH='$KURA_BRANCH' makepkg --noconfirm"
+      - name: Install and smoke-test the package
+        run: |
+          pacman -U --noconfirm /home/builder/pkg/kura-git-*.pkg.tar.zst
+          pacman -Ql kura-git
+          kura --version
+          kurad --help >/dev/null
+          test -f /usr/share/kura/qml/shell.qml
+          test "$(pacman -Qqo /usr/bin/kura)" = kura-git

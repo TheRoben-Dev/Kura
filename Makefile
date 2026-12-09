@@ -19,14 +19,17 @@ lint:
 	cargo fmt --all --check
 	cargo clippy --workspace --all-targets -- -D warnings
 
+# Dev install into ~/.local (no auto-update). For daily use install the
+# pacman package instead: cd packaging/arch && makepkg -si
 install: build
 	install -Dm755 target/release/kurad $(PREFIX)/bin/kurad
 	install -Dm755 target/release/kura $(PREFIX)/bin/kura
-	install -Dm644 packaging/systemd/kurad.service $(HOME)/.config/systemd/user/kurad.service
+	install -dm755 $(HOME)/.config/systemd/user
+	sed 's|^ExecStart=/usr/bin/kurad|ExecStart=$(PREFIX)/bin/kurad|' packaging/systemd/kurad.service > $(HOME)/.config/systemd/user/kurad.service
 	@echo "now: systemctl --user daemon-reload && systemctl --user enable --now kurad"
 
 run:
-	quickshell -p app/kura/shell.qml
+	KURA_QML_DIR=app/kura cargo run -q -p kura-cli -- ui
 
 spike-dnd:
 	spike/dnd/run.sh floating

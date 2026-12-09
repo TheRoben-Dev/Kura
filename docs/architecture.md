@@ -33,3 +33,10 @@
   `/home` snapper config would silently miss every file in the home folder.
   States: `not_btrfs` (hide the feature), `no_config` (offer to create one
   for the reported subvolume), `available`.
+- **Updates track `main` through pacman.** Kura installs as `kura-git`
+  (packaging/arch). `kura update` re-runs that PKGBUILD from a cached
+  checkout and restarts kurad, so pacman owns every file and removal stays
+  clean. The installed commit is baked into `kura` at build time and compared
+  with `git ls-remote`. A daily user timer only checks and notifies, and never
+  installs anything. Because `main` is what users install, CI also builds and
+  installs the real package in an Arch container.

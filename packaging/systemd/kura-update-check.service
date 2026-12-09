@@ -1,0 +1,11 @@
+# Checks the repo's main branch for a newer Kura and sends a desktop
+# notification. Never installs anything: run `kura update` for that.
+[Unit]
+Description=Check for Kura updates
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/kura update --check --notify
+# 10 = update available, which is not a failure.
+SuccessExitStatus=10

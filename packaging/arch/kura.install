@@ -1,0 +1,13 @@
+post_install() {
+    cat <<'MSG'
+==> Kura: enable the daemon and the daily update check for your user:
+      systemctl --user daemon-reload
+      systemctl --user enable --now kurad.service kura-update-check.timer
+    Then open Kura with `kura ui` or from your launcher.
+    Update any time with `kura update`.
+MSG
+}
+
+post_upgrade() {
+    echo "==> Kura updated. Restart the daemon: systemctl --user restart kurad (kura update does this for you)."
+}
