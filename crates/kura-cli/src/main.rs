@@ -1,7 +1,7 @@
 //! `kura` CLI. Talks to kurad over its socket. Blocking std I/O on purpose:
 //! it is short-lived and gets bound to keys.
 
-use anyhow::{bail, Context, Result};
+use anyhow::{bail, Result};
 use clap::{Parser, Subcommand};
 use kura_proto::{Call, DirListing, EntryKind, Outcome, Request, Response, SnapshotStatus};
 use std::io::{BufRead, BufReader, Write};
@@ -59,11 +59,16 @@ enum Cmd {
 }
 
 fn call(socket: &PathBuf, call: Call) -> Result<serde_json::Value> {
-    let mut s = UnixStream::connect(socket).with_context(|| {
-        format!(
-            "connecting to kurad at {} (is it running?)",
-            socket.display()
-        )
+    let mut s = UnixStream::connect(socket).map_err(|e| {
+        let hint = if e.kind() == std::io::ErrorKind::NotFound {
+            "kurad is not running and its socket does not exist.\n  \
+             Enable on-demand start:  systemctl --user enable --now kurad.socket\n  \
+             Diagnose:                systemctl --user status kurad.socket kurad.service"
+        } else {
+            "kurad's socket exists but nothing answered.\n  \
+             Diagnose:  systemctl --user status kurad.service; journalctl --user -u kurad -n 50"
+        };
+        anyhow::anyhow!("connecting to kurad at {}: {e}\n{hint}", socket.display())
     })?;
     let mut line = serde_json::to_string(&Request { id: 1, call })?;
     line.push('\n');
@@ -80,9 +85,38 @@ fn abs(p: PathBuf) -> Result<PathBuf> {
     Ok(std::fs::canonicalize(&p).unwrap_or(std::env::current_dir()?.join(p)))
 }
 
+/// The Wayland display to show the window on. Inside the desktop that is
+/// $WAYLAND_DISPLAY. From SSH or a TTY it is unset, so fall back to the
+/// session's socket in $XDG_RUNTIME_DIR (what Hyprland and niri create), which
+/// opens the window on the desktop you are logged in to.
+fn wayland_display() -> Option<(String, bool)> {
+    if let Some(d) = std::env::var("WAYLAND_DISPLAY")
+        .ok()
+        .filter(|d| !d.is_empty())
+    {
+        return Some((d, false));
+    }
+    let run = PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR")?);
+    let mut socks: Vec<String> = std::fs::read_dir(run)
+        .ok()?
+        .flatten()
+        .filter_map(|e| {
+            let n = e.file_name().to_string_lossy().into_owned();
+            let is_sock = e.file_type().map(|t| {
+                use std::os::unix::fs::FileTypeExt;
+                t.is_socket()
+            });
+            (n.starts_with("wayland-") && !n.ends_with(".lock") && is_sock.unwrap_or(false))
+                .then_some(n)
+        })
+        .collect();
+    socks.sort();
+    socks.into_iter().next().map(|d| (d, true))
+}
+
 /// Launch the QML front end through quickshell. KURA_QML_DIR overrides the
 /// installed location (useful from a checkout: KURA_QML_DIR=app/kura).
-fn ui() -> Result<()> {
+fn ui(socket: &std::path::Path) -> Result<()> {
     use std::os::unix::process::CommandExt;
     let dir = std::env::var_os("KURA_QML_DIR")
         .map(PathBuf::from)
@@ -91,11 +125,29 @@ fn ui() -> Result<()> {
     if !shell.exists() {
         bail!("{} not found (set KURA_QML_DIR)", shell.display());
     }
-    let err = std::process::Command::new("quickshell")
-        .arg("-p")
-        .arg(&shell)
-        .exec();
-    bail!("starting quickshell: {err}")
+    let Some((display, guessed)) = wayland_display() else {
+        bail!(
+            "no Wayland session found: WAYLAND_DISPLAY is unset and there is no wayland-* socket in \
+             $XDG_RUNTIME_DIR.\n  Run `kura ui` from inside Hyprland/niri, or log in to the desktop first."
+        );
+    };
+    if guessed {
+        eprintln!("kura: not inside a desktop session; opening on Wayland display {display}");
+    }
+    if UnixStream::connect(socket).is_err() {
+        eprintln!(
+            "kura: warning: kurad is not reachable at {}; the window will wait for it.\n  \
+             Fix: systemctl --user enable --now kurad.socket",
+            socket.display()
+        );
+    }
+    let mut cmd = std::process::Command::new("quickshell");
+    cmd.arg("-p").arg(&shell).env("WAYLAND_DISPLAY", &display);
+    if std::env::var_os("QT_QPA_PLATFORM").is_none() {
+        cmd.env("QT_QPA_PLATFORM", "wayland");
+    }
+    let err = cmd.exec();
+    bail!("starting quickshell: {err} (is the quickshell package installed?)")
 }
 
 fn main() -> Result<()> {
@@ -124,7 +176,7 @@ fn main() -> Result<()> {
             }
             return update::install(yes);
         }
-        Cmd::Ui => return ui(),
+        Cmd::Ui => return ui(&socket),
         Cmd::Ping => call(&socket, Call::Ping)?,
         Cmd::Ls { path, all } => call(
             &socket,

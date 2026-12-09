@@ -2,7 +2,6 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
-import "."
 
 // One pane: path bar, list, status line. Pure QtQuick: talks to kurad only
 // through `client.request(method, params, cb)`, so it runs without Quickshell
@@ -10,6 +9,7 @@ import "."
 FocusScope {
     id: pane
     required property var client
+    property Theme theme: Theme {}
     property string path: ""
     property bool showHidden: false
     property string error: ""
@@ -104,7 +104,7 @@ FocusScope {
 
     ListModel { id: model }
 
-    Rectangle { anchors.fill: parent; color: Theme.paper }
+    Rectangle { anchors.fill: parent; color: pane.theme.paper }
 
     ColumnLayout {
         anchors.fill: parent
@@ -115,11 +115,11 @@ FocusScope {
             id: pathField
             Layout.fillWidth: true
             text: pane.path
-            color: Theme.ink
-            font.family: Theme.monoFamily
-            font.pixelSize: Theme.fontSize
-            leftPadding: Theme.unit * 2
-            background: Rectangle { color: Theme.paperRaised; Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Theme.hairline } }
+            color: pane.theme.ink
+            font.family: pane.theme.monoFamily
+            font.pixelSize: pane.theme.fontSize
+            leftPadding: pane.theme.unit * 2
+            background: Rectangle { color: pane.theme.paperRaised; Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: pane.theme.hairline } }
             onAccepted: { pane.load(text.replace(/^~(?=\/|$)/, pane.client.home || "~")); view.forceActiveFocus() }
             Keys.onEscapePressed: { text = pane.path; view.forceActiveFocus() }
         }
@@ -147,30 +147,30 @@ FocusScope {
                 readonly property bool current: ListView.isCurrentItem
                 readonly property string fullPath: pane.join(pane.path, name)
                 width: ListView.view.width
-                height: Theme.rowHeight
-                color: current ? Theme.plate : "transparent"
+                height: pane.theme.rowHeight
+                color: current ? pane.theme.plate : "transparent"
 
                 RowLayout {
                     anchors.fill: parent
-                    anchors.leftMargin: Theme.unit * 2
-                    anchors.rightMargin: Theme.unit * 2
-                    spacing: Theme.unit
+                    anchors.leftMargin: pane.theme.unit * 2
+                    anchors.rightMargin: pane.theme.unit * 2
+                    spacing: pane.theme.unit
                     Label {
                         text: row.dir ? "▸" : " "
-                        color: row.current ? Theme.plateInk : Theme.inkDim
-                        font.family: Theme.monoFamily
+                        color: row.current ? pane.theme.plateInk : pane.theme.inkDim
+                        font.family: pane.theme.monoFamily
                     }
                     Label {
                         Layout.fillWidth: true
                         text: row.name + (row.link ? "  →" : "")
                         elide: Text.ElideMiddle
-                        color: row.current ? Theme.plateInk : (row.hidden ? Theme.inkDim : Theme.ink)
-                        font.pixelSize: Theme.fontSize
+                        color: row.current ? pane.theme.plateInk : (row.hidden ? pane.theme.inkDim : pane.theme.ink)
+                        font.pixelSize: pane.theme.fontSize
                     }
                     Label {
                         text: row.dir ? "" : pane.humanSize(row.size)
-                        color: row.current ? Theme.plateInk : Theme.inkDim
-                        font.pixelSize: Theme.fontSizeSmall
+                        color: row.current ? pane.theme.plateInk : pane.theme.inkDim
+                        font.pixelSize: pane.theme.fontSizeSmall
                     }
                 }
 
@@ -192,18 +192,18 @@ FocusScope {
         // Status line
         Rectangle {
             Layout.fillWidth: true
-            Layout.preferredHeight: Theme.rowHeight
-            color: Theme.paperRaised
-            Rectangle { width: parent.width; height: 1; color: Theme.hairline }
+            Layout.preferredHeight: pane.theme.rowHeight
+            color: pane.theme.paperRaised
+            Rectangle { width: parent.width; height: 1; color: pane.theme.hairline }
             Label {
                 anchors.verticalCenter: parent.verticalCenter
-                x: Theme.unit * 2
+                x: pane.theme.unit * 2
                 text: pane.error
                     ? pane.error
                     : `${pane.dirCount} folders · ${pane.fileCount} files${pane.showHidden ? " · hidden shown" : ""}`
-                color: pane.error ? Theme.ink : Theme.inkDim
+                color: pane.error ? pane.theme.ink : pane.theme.inkDim
                 font.bold: !!pane.error
-                font.pixelSize: Theme.fontSizeSmall
+                font.pixelSize: pane.theme.fontSizeSmall
             }
         }
     }

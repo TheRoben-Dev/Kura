@@ -159,12 +159,31 @@ pub fn install(yes: bool) -> Result<()> {
         mk.arg("--noconfirm");
     }
     run(&mut mk)?;
-    // Pick up the new daemon; the window reconnects on its own.
-    let _ = Command::new("systemctl")
-        .args(["--user", "try-restart", "kurad.service"])
-        .status();
+    post_install_user_units();
     eprintln!("done. Restart any open Kura window to load the new UI.");
     Ok(())
+}
+
+/// Bring the user's systemd units in line with the new package: reload unit
+/// files, make sure on-demand start (kurad.socket) is on, and restart a
+/// running kurad so it is the new binary. The window reconnects on its own.
+fn post_install_user_units() {
+    let sc = |args: &[&str]| Command::new("systemctl").arg("--user").args(args).status();
+    let _ = sc(&["daemon-reload"]);
+    let socket_on = sc(&["is-enabled", "--quiet", "kurad.socket"]).is_ok_and(|s| s.success());
+    if socket_on {
+        let _ = sc(&["try-restart", "kurad.service"]);
+        return;
+    }
+    // Migrating from a self-binding kurad: stop it first, because on exit it
+    // unlinks its socket path, which would delete the socket systemd creates.
+    eprintln!("enabling kurad.socket (kurad now starts on demand, also over SSH)");
+    let was_running = sc(&["is-active", "--quiet", "kurad.service"]).is_ok_and(|s| s.success());
+    let _ = sc(&["stop", "kurad.service"]);
+    let _ = sc(&["enable", "--now", "kurad.socket"]);
+    if was_running {
+        let _ = sc(&["start", "kurad.service"]);
+    }
 }
 
 pub fn notify(s: &Status) {
