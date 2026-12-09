@@ -1,7 +1,7 @@
 """Load each tst_*.qml headless and report its `failures` list.
 Needs PySide6 (pip install PySide6-Essentials). Exit code 1 on any failure."""
 import pathlib, sys
-from PySide6.QtCore import QUrl, qInstallMessageHandler
+from PySide6.QtCore import Q_RETURN_ARG, QMetaObject, Qt, QUrl, qInstallMessageHandler
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtQml import QQmlApplicationEngine
 from PySide6.QtQuick import QQuickView
@@ -14,6 +14,15 @@ for f in sorted(pathlib.Path(__file__).parent.glob("tst_*.qml")):
     v = QQuickView()
     v.setSource(QUrl.fromLocalFile(str(f)))
     root = v.rootObject()
+    # Step-driven tests expose next(): run a step, then let queued work
+    # (Qt.callLater, signal handlers) settle before the next one.
+    if root and root.metaObject().indexOfMethod("next()") >= 0:
+        for _ in range(1000):
+            more = QMetaObject.invokeMethod(root, "next", Qt.DirectConnection, Q_RETURN_ARG("QVariant"))
+            for _ in range(5):
+                app.processEvents()
+            if not more:
+                break
     errs = [str(e.toString()) for e in v.errors()]
     fails = list(root.property("failures").toVariant()) if root else []
     if root and not root.property("done"):

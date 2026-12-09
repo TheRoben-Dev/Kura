@@ -13,6 +13,8 @@ Item {
     property var _pending: ({})
 
     signal ready()
+    // Unsolicited kurad lines: {"event": name, "params": {...}}.
+    signal event(string name, var params)
 
     // cb(result, error): exactly one of them is set.
     function request(method, params, cb) {
@@ -27,6 +29,7 @@ Item {
     function _handle(line) {
         let msg
         try { msg = JSON.parse(line) } catch (e) { console.warn("kura: bad line from kurad:", line); return }
+        if (msg.event !== undefined) { client.event(msg.event, msg.params); return }
         const cb = _pending[msg.id]
         delete _pending[msg.id]
         if (cb) cb(msg.result ?? null, msg.error ?? null)

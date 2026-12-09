@@ -30,7 +30,9 @@ pub fn list_dir(path: &Path, show_hidden: bool) -> io::Result<DirListing> {
         }
         // An entry can vanish between readdir and stat; skip it rather than
         // failing the whole listing.
-        let meta = match dent.path().symlink_metadata() {
+        // DirEntry::metadata is an lstat relative to the open directory fd:
+        // no path building and no symlink traversal.
+        let meta = match dent.metadata() {
             Ok(m) => m,
             Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
             Err(e) => return Err(e),
