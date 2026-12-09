@@ -7,21 +7,23 @@ on the machine, replacing Nautilus, including the system file picker.
 
 ## Status
 
-_Last updated: 2026-12-09 · week 1 of 13 · this file is kept current in every PR._
+_Last updated: 2026-12-09 · week 1 of 13, week 2 started · this file is kept current in every PR._
 
 ### Done
 - **Repo scaffold**: Rust workspace (`kurad`, `kura` CLI, `kura-proto`), QML app, CI.
 - **kurad skeleton**: Unix socket IPC with line-delimited JSON; `ping`, `list_dir`, `snapshot_status`.
 - **Time-travel detection**: finds the innermost Btrfs subvolume holding a path and reports `not_btrfs`, `no_config`, or `available`. Tested on a layout with `@home` and a nested `@home/<user>`, where a `/home` snapper config does **not** cover the user's files.
 - **QML window**: list pane with keyboard navigation, path bar, hidden-file toggle and drag-out. Talks only to kurad.
+- **First-install fixes** (from the first real install on CachyOS + Hyprland): the window failed with `KuradClient is not a type` because Quickshell mishandled a hand-written `qmldir`, so the QML no longer uses one. kurad now starts through socket activation (`kurad.socket`), so it is reachable with or without a graphical session, including over SSH. `kura ui` finds the desktop's Wayland display when run from SSH. CI now launches the installed UI with the real Quickshell under headless Weston.
 - **Auto-update**: installs as the pacman package `kura-git`, built from `main`. `kura update` rebuilds and reinstalls it, and a daily user timer checks for updates and sends a desktop notification. CI builds and installs the real package in an Arch container.
 
 ### In progress
 - **Wayland drag-and-drop spike** (the pitch's top risk). The test bench is in `spike/dnd`, with three variants: a plain Qt window, a Quickshell floating window, and a layer-shell panel. Waiting on a run on Hyprland. See [docs/spikes/wayland-dnd.md](docs/spikes/wayland-dnd.md).
+- **Week 2: fast folders**, on its own branch: a sorted, paged directory model in kurad for 100k-file folders, plus inotify live updates.
 
 ### Next
 1. Act on the DnD results: decide whether the drop-down (Super+E) can stay a layer-shell panel.
-2. Week 2: directory model paged from kurad for 100k-entry folders, inotify watcher, sorting and views (grid, columns).
+2. Grid and Miller-column views on top of the week-2 model.
 3. Week 3: ops engine with an undo journal (copy, move, rename, trash), plus clipboard interop with Nautilus.
 4. Then, per the pitch: tabs and split panes, Quick Look, search index, portal FileChooser, and time travel UI.
 
@@ -29,6 +31,7 @@ _Last updated: 2026-12-09 · week 1 of 13 · this file is kept current in every 
 - **License**: none chosen yet (`publish = false`, PKGBUILD says `custom:unlicensed`).
 - **Compositor**: Hyprland today, niri possibly later. Everything must stay compositor-agnostic.
 - **Snapper for home**: no config exists yet. Kura will offer to create one for the user's own subvolume (`/home/<user>`), not `/home`.
+- **Quickshell vs Qt version skew**: Arch's `quickshell` was built against Qt 6.12.0 and the system has 6.12.1. Quickshell warns about this, and a distro rebuild fixes it. Kura can't fix it, but watch for crashes until the rebuild lands.
 - **`Ryoku.Ui` tokens**: `app/kura/Theme.qml` is a stand-in until Kura is wired to the real token module.
 
 ## Install (CachyOS / Arch)
@@ -37,7 +40,7 @@ _Last updated: 2026-12-09 · week 1 of 13 · this file is kept current in every 
 git clone https://github.com/TheRoben-Dev/Kura && cd Kura/packaging/arch
 makepkg -si                                   # builds kura-git from main
 systemctl --user daemon-reload
-systemctl --user enable --now kurad.service kura-update-check.timer
+systemctl --user enable --now kurad.socket kura-update-check.timer
 kura ui                                       # or "Kura" in the launcher
 ```
 

@@ -35,7 +35,7 @@ jobs:
     container: archlinux:base-devel
     steps:
       - name: Install build deps
-        run: pacman -Syu --noconfirm --needed git cargo quickshell qt6-declarative qt6-wayland
+        run: pacman -Syu --noconfirm --needed git cargo quickshell qt6-declarative qt6-wayland weston
       - uses: actions/checkout@v4
       - name: makepkg as an unprivileged user
         env:
@@ -53,3 +53,25 @@ jobs:
           kurad --help >/dev/null
           test -f /usr/share/kura/qml/shell.qml
           test "$(pacman -Qqo /usr/bin/kura)" = kura-git
+      # The real Quickshell loading the installed QML under a headless Wayland
+      # compositor: catches "X is not a type" and every other load error that
+      # the PySide tests (which stub Quickshell) can't see.
+      - name: Launch the installed UI under headless Weston
+        run: |
+          cat > /tmp/ui-smoke.sh <<'SH'
+          set -u
+          export XDG_RUNTIME_DIR=$(mktemp -d) && chmod 700 "$XDG_RUNTIME_DIR"
+          weston --backend=headless --socket=wayland-kura --idle-time=0 >/tmp/weston.log 2>&1 &
+          for i in $(seq 50); do [ -S "$XDG_RUNTIME_DIR/wayland-kura" ] && break; sleep 0.1; done
+          export WAYLAND_DISPLAY=wayland-kura
+          kurad & sleep 0.5
+          timeout 8 kura ui >/tmp/ui.log 2>&1; rc=$?
+          cat /tmp/ui.log
+          # 124 = still running after 8 s, i.e. the window loaded and stayed up.
+          if [ $rc -ne 124 ] || grep -Eq 'ERROR|is not a type|Failed to load' /tmp/ui.log; then
+            echo "::error::kura ui failed to start (exit $rc)"; cat /tmp/weston.log; exit 1
+          fi
+          echo "kura ui stayed up for 8 s with no QML errors"
+          SH
+          chmod +x /tmp/ui-smoke.sh
+          su builder -c /tmp/ui-smoke.sh

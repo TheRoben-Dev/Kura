@@ -1,0 +1,7 @@
+module Quickshell
+singleton Quickshell 1.0 Quickshell.qml
+ShellRoot 1.0 ShellRoot.qml
+FloatingWindow 1.0 FloatingWindow.qml
+PanelWindow 1.0 PanelWindow.qml
+internal PanelAnchors PanelAnchors.qml
+internal PanelMargins PanelMargins.qml

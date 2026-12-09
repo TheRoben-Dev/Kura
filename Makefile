@@ -26,7 +26,8 @@ install: build
 	install -Dm755 target/release/kura $(PREFIX)/bin/kura
 	install -dm755 $(HOME)/.config/systemd/user
 	sed 's|^ExecStart=/usr/bin/kurad|ExecStart=$(PREFIX)/bin/kurad|' packaging/systemd/kurad.service > $(HOME)/.config/systemd/user/kurad.service
-	@echo "now: systemctl --user daemon-reload && systemctl --user enable --now kurad"
+	install -Dm644 packaging/systemd/kurad.socket $(HOME)/.config/systemd/user/kurad.socket
+	@echo "now: systemctl --user daemon-reload && systemctl --user enable --now kurad.socket"
 
 run:
 	KURA_QML_DIR=app/kura cargo run -q -p kura-cli -- ui

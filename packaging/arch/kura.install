@@ -1,13 +1,19 @@
 post_install() {
     cat <<'MSG'
-==> Kura: enable the daemon and the daily update check for your user:
+==> Kura: enable on-demand start of the daemon and the daily update check:
       systemctl --user daemon-reload
-      systemctl --user enable --now kurad.service kura-update-check.timer
-    Then open Kura with `kura ui` or from your launcher.
-    Update any time with `kura update`.
+      systemctl --user enable --now kurad.socket kura-update-check.timer
+    kurad then starts on first use, from the desktop or over SSH.
+    Open Kura with `kura ui` or from your launcher. Update with `kura update`.
 MSG
 }
 
 post_upgrade() {
-    echo "==> Kura updated. Restart the daemon: systemctl --user restart kurad (kura update does this for you)."
+    cat <<'MSG'
+==> Kura updated. `kura update` reloads and restarts the daemon for you.
+    If you installed with makepkg directly, run:
+      systemctl --user daemon-reload
+      systemctl --user enable --now kurad.socket
+      systemctl --user restart kurad.service
+MSG
 }
