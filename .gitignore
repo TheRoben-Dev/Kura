@@ -1,0 +1,4 @@
+/target
+*.qmlc
+.qmlls.ini
+/spike/dnd/logs
