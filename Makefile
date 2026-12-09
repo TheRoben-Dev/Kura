@@ -1,7 +1,7 @@
 PREFIX ?= $(HOME)/.local
 PY ?= python3
 
-.PHONY: build test test-rust test-qml lint install run spike-dnd
+.PHONY: build test test-rust test-qml lint install run spike-dnd screenshots
 
 build:
 	cargo build --release
@@ -34,3 +34,7 @@ run:
 
 spike-dnd:
 	spike/dnd/run.sh floating
+
+# Re-render docs/screenshots from the real QML on a fake kurad (needs PySide6).
+screenshots:
+	QT_QPA_PLATFORM=offscreen $(PY) app/tests/screenshot.py docs/screenshots

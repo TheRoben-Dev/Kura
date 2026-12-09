@@ -82,6 +82,40 @@ pub enum Call {
     CloseDir {
         handle: u64,
     },
+    /// Sidebar "Places": home, XDG user dirs, Trash.
+    Places,
+    /// Sidebar "Devices": one row per mounted real filesystem, with usage.
+    Devices,
+    /// Branch and changed-file count for the repo holding `path`, or null.
+    GitStatus {
+        path: PathBuf,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Place {
+    /// home, desktop, documents, download, pictures, music, videos, trash
+    pub id: String,
+    pub name: String,
+    pub path: PathBuf,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Device {
+    pub name: String,
+    pub path: PathBuf,
+    pub fstype: String,
+    /// Bytes.
+    pub size: u64,
+    pub used: u64,
+    pub removable: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GitStatus {
+    pub root: PathBuf,
+    pub branch: String,
+    pub changed: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]

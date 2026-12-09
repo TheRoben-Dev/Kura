@@ -24,9 +24,16 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: sudo apt-get update && sudo apt-get install -y libegl1 libgl1 libxkbcommon0 libfontconfig1
+      - run: sudo apt-get update && sudo apt-get install -y libegl1 libgl1 libxkbcommon0 libfontconfig1 fonts-inter fonts-jetbrains-mono fonts-noto-cjk
       - run: pip install PySide6-Essentials
       - run: make test-qml PY=python
+      # Renders the real window on a fake kurad; fails on any QML warning.
+      - name: Screenshots
+        run: QT_QPA_PLATFORM=offscreen python app/tests/screenshot.py screenshots
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kura-screenshots
+          path: screenshots/*.png
 
   # Builds and installs the real kura-git package on Arch, from this branch,
   # the same way `kura update` does on the user's machine.

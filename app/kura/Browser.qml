@@ -3,7 +3,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-// One pane: path bar, list, status line. Pure QtQuick: talks to kurad only
+// The content pane: a folder as a List (columns) or Grid. Pure QtQuick: talks to kurad only
 // through `client.request(method, params, cb)` and `client.event(name, params)`,
 // so it runs without Quickshell in tests (see app/tests).
 //
@@ -14,6 +14,12 @@ FocusScope {
     id: pane
     required property var client
     property Theme theme: Theme {}
+    property Fmt fmt: Fmt {}
+    property string viewMode: "list"      // list | grid
+    // The row under the cursor (null while its page loads).
+    readonly property var currentEntry: currentIndex >= 0 ? rowAt(currentIndex, revision) : null
+    property int currentIndex: -1
+    signal navigated(string path)
 
     readonly property int pageSize: 256
     property string path: ""
@@ -34,7 +40,12 @@ FocusScope {
     property var _pending: ({})          // page index -> generation asked for
     property var _wanted: ({})           // pages asked for during this frame
 
-    readonly property alias currentIndex: view.currentIndex
+    readonly property var activeView: viewMode === "grid" ? grid : view
+    onCurrentIndexChanged: {
+        if (view.currentIndex !== currentIndex) view.currentIndex = currentIndex
+        if (grid.currentIndex !== currentIndex) grid.currentIndex = currentIndex
+    }
+    onViewModeChanged: Qt.callLater(() => activeView.positionViewAtIndex(Math.max(currentIndex, 0), ListView.Contain))
 
     function sortParams() { return { key: pane.sortKey, descending: pane.sortDescending, dirs_first: true } }
 
@@ -50,8 +61,9 @@ FocusScope {
             pane.path = res.path
             pane.handle = res.handle
             applyView(res)
-            view.currentIndex = res.total === 0 ? -1 : (res.select_index ?? 0)
-            view.positionViewAtIndex(Math.max(view.currentIndex, 0), ListView.Contain)
+            pane.currentIndex = res.total === 0 ? -1 : (res.select_index ?? 0)
+            pane.activeView.positionViewAtIndex(Math.max(pane.currentIndex, 0), ListView.Contain)
+            pane.navigated(res.path)
         })
     }
 
@@ -64,7 +76,7 @@ FocusScope {
         pane._pending = {}
         pane._wanted = {}
         pane.revision++
-        if (view.currentIndex >= v.total) view.currentIndex = v.total - 1
+        if (pane.currentIndex >= v.total) pane.currentIndex = v.total - 1
     }
 
     function setSort(key) {
@@ -107,7 +119,7 @@ FocusScope {
     }
 
     function currentName() {
-        const r = view.currentIndex >= 0 ? rowAt(view.currentIndex, pane.revision) : null
+        const r = pane.currentIndex >= 0 ? rowAt(pane.currentIndex, pane.revision) : null
         return r ? r.name : ""
     }
 
@@ -129,12 +141,7 @@ FocusScope {
         load(parentOf(pane.path), pane.path.slice(pane.path.lastIndexOf("/") + 1))
     }
 
-    function humanSize(n) {
-        const u = ["B", "KB", "MB", "GB", "TB"]
-        let i = 0
-        while (n >= 1000 && i < u.length - 1) { n /= 1000; i++ }
-        return (i === 0 ? n : n.toFixed(n < 10 ? 1 : 0)) + " " + u[i]
-    }
+    function humanSize(n) { return pane.fmt.size(n) }
 
     Connections {
         target: pane.client
@@ -149,42 +156,60 @@ FocusScope {
         }
     }
 
+    function move(delta) {
+        if (pane.total === 0) return
+        pane.currentIndex = Math.max(0, Math.min(pane.total - 1, pane.currentIndex + delta))
+        pane.activeView.positionViewAtIndex(pane.currentIndex, ListView.Contain)
+    }
+    readonly property int gridColumns: Math.max(1, Math.floor(grid.width / grid.cellWidth))
+
     Keys.onPressed: ev => {
         const ctrl = ev.modifiers & Qt.ControlModifier
+        const grid = pane.viewMode === "grid"
         if (ev.key === Qt.Key_Backspace || (ev.key === Qt.Key_Up && ev.modifiers & Qt.AltModifier) || ev.key === Qt.Key_H && !ev.modifiers) { up(); ev.accepted = true }
-        else if (ev.key === Qt.Key_Return || ev.key === Qt.Key_Enter || ev.key === Qt.Key_L && !ev.modifiers) { activate(view.currentIndex); ev.accepted = true }
+        else if (ev.key === Qt.Key_Return || ev.key === Qt.Key_Enter || ev.key === Qt.Key_L && !ev.modifiers) { activate(pane.currentIndex); ev.accepted = true }
         else if (ev.key === Qt.Key_H && ctrl) { pane.showHidden = !pane.showHidden; load(); ev.accepted = true }
-        else if (ev.key === Qt.Key_J && !ev.modifiers) { view.incrementCurrentIndex(); ev.accepted = true }
-        else if (ev.key === Qt.Key_K && !ev.modifiers) { view.decrementCurrentIndex(); ev.accepted = true }
-        else if (ev.key === Qt.Key_G && ev.modifiers & Qt.ShiftModifier) { view.currentIndex = pane.total - 1; ev.accepted = true }
-        else if (ev.key === Qt.Key_Home) { view.currentIndex = pane.total ? 0 : -1; ev.accepted = true }
-        else if (ev.key === Qt.Key_End) { view.currentIndex = pane.total - 1; ev.accepted = true }
-        else if (ev.key === Qt.Key_L && ctrl) { pathField.forceActiveFocus(); pathField.selectAll(); ev.accepted = true }
+        else if (ev.key === Qt.Key_Down || ev.key === Qt.Key_J && !ev.modifiers) { move(grid ? pane.gridColumns : 1); ev.accepted = true }
+        else if (ev.key === Qt.Key_Up || ev.key === Qt.Key_K && !ev.modifiers) { move(grid ? -pane.gridColumns : -1); ev.accepted = true }
+        else if (grid && ev.key === Qt.Key_Right) { move(1); ev.accepted = true }
+        else if (grid && ev.key === Qt.Key_Left) { move(-1); ev.accepted = true }
+        else if (ev.key === Qt.Key_PageDown) { move(Math.max(1, Math.floor(pane.activeView.height / pane.theme.rowHeight)) * (grid ? pane.gridColumns : 1)); ev.accepted = true }
+        else if (ev.key === Qt.Key_PageUp) { move(-Math.max(1, Math.floor(pane.activeView.height / pane.theme.rowHeight)) * (grid ? pane.gridColumns : 1)); ev.accepted = true }
+        else if (ev.key === Qt.Key_G && ev.modifiers & Qt.ShiftModifier) { move(pane.total); ev.accepted = true }
+        else if (ev.key === Qt.Key_Home) { move(-pane.total); ev.accepted = true }
+        else if (ev.key === Qt.Key_End) { move(pane.total); ev.accepted = true }
         else if (ev.key === Qt.Key_1 && ctrl) { setSort("name"); ev.accepted = true }
         else if (ev.key === Qt.Key_2 && ctrl) { setSort("size"); ev.accepted = true }
         else if (ev.key === Qt.Key_3 && ctrl) { setSort("modified"); ev.accepted = true }
         else if (ev.key === Qt.Key_4 && ctrl) { setSort("type"); ev.accepted = true }
+        else if (ev.key === Qt.Key_1 && ev.modifiers & Qt.AltModifier) { pane.viewMode = "grid"; ev.accepted = true }
+        else if (ev.key === Qt.Key_2 && ev.modifiers & Qt.AltModifier) { pane.viewMode = "list"; ev.accepted = true }
         else if (ev.key === Qt.Key_F5) { load(); ev.accepted = true }
     }
 
     Rectangle { anchors.fill: parent; color: pane.theme.paper }
 
+    // ---- List view: header with sortable columns, then rows.
     ColumnLayout {
         anchors.fill: parent
         spacing: 0
+        visible: pane.viewMode === "list"
 
-        // Path bar: editable, Ctrl+L focuses it.
-        TextField {
-            id: pathField
+        Rectangle {
             Layout.fillWidth: true
-            text: pane.path
-            color: pane.theme.ink
-            font.family: pane.theme.monoFamily
-            font.pixelSize: pane.theme.fontSize
-            leftPadding: pane.theme.unit * 2
-            background: Rectangle { color: pane.theme.paperRaised; Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: pane.theme.hairline } }
-            onAccepted: { pane.load(text.replace(/^~(?=\/|$)/, pane.client.home || "~")); view.forceActiveFocus() }
-            Keys.onEscapePressed: { text = pane.path; view.forceActiveFocus() }
+            Layout.preferredHeight: 26
+            color: pane.theme.paper
+            Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: pane.theme.hairline }
+            RowLayout {
+                anchors.fill: parent
+                anchors.leftMargin: pane.theme.unit * 2
+                anchors.rightMargin: pane.theme.unit * 2 + 10
+                spacing: pane.theme.unit * 2
+                ColumnHead { key: "name"; label: "Name"; Layout.fillWidth: true }
+                ColumnHead { key: "type"; label: "Type"; Layout.preferredWidth: 130 }
+                ColumnHead { key: "size"; label: "Size"; Layout.preferredWidth: 80; align: Text.AlignRight }
+                ColumnHead { key: "modified"; label: "Modified"; Layout.preferredWidth: 120 }
+            }
         }
 
         ListView {
@@ -192,53 +217,60 @@ FocusScope {
             Layout.fillWidth: true
             Layout.fillHeight: true
             clip: true
-            focus: true
+            focus: pane.viewMode === "list"
             model: pane.total
-            keyNavigationEnabled: true
             highlightMoveDuration: 0
             reuseItems: true
-            // Fixed row height lets ListView place row 90,000 without
-            // instantiating anything above it.
+            boundsBehavior: Flickable.StopAtBounds
+            onCurrentIndexChanged: if (pane.viewMode === "list" && pane.currentIndex !== currentIndex) pane.currentIndex = currentIndex
             ScrollBar.vertical: ScrollBar {}
 
             delegate: Rectangle {
                 id: row
                 required property int index
                 readonly property var entry: pane.rowAt(index, pane.revision)
-                readonly property bool dir: entry ? pane.isDir(entry) : false
-                readonly property bool current: ListView.isCurrentItem
+                readonly property bool dir: pane.fmt.isDir(entry)
+                readonly property bool current: index === pane.currentIndex
                 readonly property string name: entry ? entry.name : ""
                 readonly property string fullPath: pane.join(pane.path, name)
                 width: ListView.view.width
                 height: pane.theme.rowHeight
-                color: current ? pane.theme.plate : "transparent"
+                color: current ? pane.theme.plate : (rowHover.hovered ? pane.theme.paperHover : (index % 2 ? pane.theme.paper : "#0d0d0c"))
 
                 RowLayout {
                     anchors.fill: parent
                     anchors.leftMargin: pane.theme.unit * 2
                     anchors.rightMargin: pane.theme.unit * 2
-                    spacing: pane.theme.unit
-                    Label {
-                        text: row.dir ? "▸" : " "
-                        color: row.current ? pane.theme.plateInk : pane.theme.inkDim
-                        font.family: pane.theme.monoFamily
-                    }
-                    Label {
+                    spacing: pane.theme.unit * 2
+                    RowLayout {
                         Layout.fillWidth: true
-                        text: row.entry ? row.name + (row.entry.kind === "symlink" ? "  →" : "") : "…"
-                        elide: Text.ElideMiddle
-                        color: row.current ? pane.theme.plateInk : (row.entry && row.entry.hidden ? pane.theme.inkDim : pane.theme.ink)
-                        font.pixelSize: pane.theme.fontSize
+                        spacing: pane.theme.unit
+                        FileGlyph {
+                            theme: pane.theme
+                            dir: row.dir
+                            ext: pane.fmt.ext(row.name)
+                            link: !!row.entry && row.entry.kind === "symlink"
+                            inverted: row.current
+                            Layout.preferredWidth: 15; Layout.preferredHeight: 15
+                        }
+                        Text {
+                            Layout.fillWidth: true
+                            text: row.entry ? row.name : "…"
+                            elide: Text.ElideMiddle
+                            color: row.current ? pane.theme.plateInk : (row.entry && row.entry.hidden ? pane.theme.inkDim : pane.theme.ink)
+                            font.family: pane.theme.fontFamily
+                            font.pixelSize: pane.theme.fontSize
+                            font.weight: row.dir ? Font.Medium : Font.Normal
+                        }
                     }
-                    Label {
-                        text: row.entry && !row.dir ? pane.humanSize(row.entry.size) : ""
-                        color: row.current ? pane.theme.plateInk : pane.theme.inkDim
-                        font.pixelSize: pane.theme.fontSizeSmall
-                    }
+                    Cell { text: pane.fmt.typeOf(row.entry); Layout.preferredWidth: 130; on: row.current }
+                    Cell { text: row.entry && !row.dir ? pane.fmt.size(row.entry.size) : "—"; Layout.preferredWidth: 80; horizontalAlignment: Text.AlignRight; on: row.current; mono: true }
+                    Cell { text: row.entry ? pane.fmt.date(row.entry.mtime) : ""; Layout.preferredWidth: 120; on: row.current; mono: true }
                 }
 
+                HoverHandler { id: rowHover }
                 TapHandler {
-                    onTapped: { view.currentIndex = row.index; view.forceActiveFocus() }
+                    onTapped: { pane.currentIndex = row.index; pane.forceActiveFocus() }
                     onDoubleTapped: pane.activate(row.index)
                 }
 
@@ -251,23 +283,138 @@ FocusScope {
                 Drag.mimeData: ({ "text/uri-list": pane.fileUrl(row.fullPath) + "\r\n", "text/plain": row.fullPath })
             }
         }
+    }
 
-        // Status line
-        Rectangle {
-            Layout.fillWidth: true
-            Layout.preferredHeight: pane.theme.rowHeight
-            color: pane.theme.paperRaised
-            Rectangle { width: parent.width; height: 1; color: pane.theme.hairline }
-            Label {
-                anchors.verticalCenter: parent.verticalCenter
-                x: pane.theme.unit * 2
-                text: pane.error
-                    ? pane.error
-                    : `${pane.dirCount} folders · ${pane.fileCount} files · by ${pane.sortKey}${pane.sortDescending ? " ↓" : ""}${pane.showHidden ? " · hidden shown" : ""}`
-                color: pane.error ? pane.theme.ink : pane.theme.inkDim
-                font.bold: !!pane.error
-                font.pixelSize: pane.theme.fontSizeSmall
+    // ---- Grid view: large glyph tiles, same paged rows.
+    GridView {
+        id: grid
+        anchors.fill: parent
+        anchors.margins: pane.theme.unit
+        visible: pane.viewMode === "grid"
+        focus: pane.viewMode === "grid"
+        clip: true
+        model: pane.total
+        cellWidth: 124
+        cellHeight: 132
+        reuseItems: true
+        boundsBehavior: Flickable.StopAtBounds
+        highlightMoveDuration: 0
+        onCurrentIndexChanged: if (pane.viewMode === "grid" && pane.currentIndex !== currentIndex) pane.currentIndex = currentIndex
+        ScrollBar.vertical: ScrollBar {}
+
+        delegate: Item {
+            id: tile
+            required property int index
+            readonly property var entry: pane.rowAt(index, pane.revision)
+            readonly property bool dir: pane.fmt.isDir(entry)
+            readonly property bool current: index === pane.currentIndex
+            readonly property string name: entry ? entry.name : ""
+            readonly property string fullPath: pane.join(pane.path, name)
+            width: grid.cellWidth
+            height: grid.cellHeight
+
+            Rectangle {
+                anchors.fill: parent
+                anchors.margins: 4
+                radius: pane.theme.radius
+                color: tile.current ? pane.theme.plate : (tileHover.hovered ? pane.theme.paperHover : "transparent")
+                border.color: tile.current ? pane.theme.plate : (tileHover.hovered ? pane.theme.hairline : "transparent")
+
+                FileGlyph {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    y: 12
+                    width: 56; height: 56
+                    theme: pane.theme
+                    dir: tile.dir
+                    ext: pane.fmt.ext(tile.name)
+                    link: !!tile.entry && tile.entry.kind === "symlink"
+                    inverted: tile.current
+                }
+                Text {
+                    anchors.left: parent.left; anchors.right: parent.right
+                    anchors.leftMargin: 6; anchors.rightMargin: 6
+                    y: 76
+                    horizontalAlignment: Text.AlignHCenter
+                    text: tile.entry ? tile.name : "…"
+                    wrapMode: Text.WrapAtWordBoundaryOrAnywhere
+                    maximumLineCount: 2
+                    elide: Text.ElideRight
+                    color: tile.current ? pane.theme.plateInk : pane.theme.ink
+                    font.family: pane.theme.fontFamily
+                    font.pixelSize: pane.theme.fontSizeSmall
+                }
+                Text {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    anchors.bottom: parent.bottom; anchors.bottomMargin: 6
+                    text: tile.entry && !tile.dir ? pane.fmt.size(tile.entry.size) : ""
+                    color: tile.current ? pane.theme.plateInk : pane.theme.inkFaint
+                    font.family: pane.theme.monoFamily
+                    font.pixelSize: pane.theme.fontSizeTiny
+                }
             }
+            HoverHandler { id: tileHover }
+            TapHandler {
+                onTapped: { pane.currentIndex = tile.index; pane.forceActiveFocus() }
+                onDoubleTapped: pane.activate(tile.index)
+            }
+            DragHandler { id: tileDrag; target: null; enabled: !!tile.entry }
+            Drag.active: tileDrag.active
+            Drag.dragType: Drag.Automatic
+            Drag.supportedActions: Qt.CopyAction | Qt.MoveAction | Qt.LinkAction
+            Drag.proposedAction: Qt.CopyAction
+            Drag.mimeData: ({ "text/uri-list": pane.fileUrl(tile.fullPath) + "\r\n", "text/plain": tile.fullPath })
         }
+    }
+
+    // Empty and error states, centred over either view.
+    Column {
+        anchors.centerIn: parent
+        visible: pane.total === 0
+        spacing: 6
+        Text {
+            anchors.horizontalCenter: parent.horizontalCenter
+            text: pane.error ? "Can't open this folder" : (pane.handle ? "Empty folder" : "Waiting for kurad…")
+            color: pane.theme.inkDim
+            font.family: pane.theme.fontFamily
+            font.pixelSize: pane.theme.fontSize
+        }
+        Text {
+            anchors.horizontalCenter: parent.horizontalCenter
+            text: pane.error ? pane.error : (pane.handle ? "空" : "")
+            color: pane.theme.inkFaint
+            font.family: pane.error ? pane.theme.monoFamily : pane.theme.kanjiFamily
+            font.pixelSize: pane.error ? pane.theme.fontSizeSmall : 28
+        }
+    }
+
+    component ColumnHead: Item {
+        id: ch
+        property string key
+        property string label
+        property int align: Text.AlignLeft
+        readonly property bool on: pane.sortKey === key
+        implicitHeight: 26
+        Text {
+            anchors.fill: parent
+            verticalAlignment: Text.AlignVCenter
+            horizontalAlignment: ch.align
+            text: ch.label.toUpperCase() + (ch.on ? (pane.sortDescending ? "  ↓" : "  ↑") : "")
+            color: ch.on ? pane.theme.ink : pane.theme.inkFaint
+            font.family: pane.theme.fontFamily
+            font.pixelSize: pane.theme.fontSizeTiny
+            font.letterSpacing: 1.4
+            font.weight: Font.DemiBold
+        }
+        HoverHandler { cursorShape: Qt.PointingHandCursor }
+        TapHandler { onTapped: pane.setSort(ch.key) }
+    }
+
+    component Cell: Text {
+        property bool on: false
+        property bool mono: false
+        elide: Text.ElideRight
+        color: on ? pane.theme.plateInk : pane.theme.inkDim
+        font.family: mono ? pane.theme.monoFamily : pane.theme.fontFamily
+        font.pixelSize: pane.theme.fontSizeSmall
     }
 }

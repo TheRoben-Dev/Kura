@@ -374,6 +374,9 @@ fn run(call: Call, ctx: &Context, conn: &Shared) -> Result<serde_json::Value, Rp
             m.set_sort(sort);
             Ok(to_value(m.view(handle)))
         }
+        Call::Places => Ok(to_value(crate::places::places())),
+        Call::Devices => Ok(to_value(crate::places::devices())),
+        Call::GitStatus { path } => Ok(to_value(crate::places::git_status(&path))),
         Call::CloseDir { handle } => {
             let mut c = conn.lock().expect("conn lock");
             if c.close(handle) {
