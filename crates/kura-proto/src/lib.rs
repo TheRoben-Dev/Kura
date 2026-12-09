@@ -51,6 +51,87 @@ pub enum Call {
     },
     /// Can this path have time travel, and if not, why not.
     SnapshotStatus { path: PathBuf },
+    /// Open a live, sorted view of a folder. kurad keeps the rows and watches
+    /// the folder; the client pages rows in with `dir_page` and gets a
+    /// `dir_changed` event when they change. Closed with `close_dir` or when
+    /// the connection ends.
+    OpenDir {
+        path: PathBuf,
+        #[serde(default)]
+        show_hidden: bool,
+        #[serde(default)]
+        sort: Sort,
+    },
+    /// Rows `offset..offset+limit` of an open view (fewer at the end).
+    DirPage { handle: u64, offset: usize, limit: usize },
+    /// Re-sort an open view in place; answers like `open_dir`.
+    SetSort { handle: u64, sort: Sort },
+    CloseDir { handle: u64 },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SortKey {
+    #[default]
+    Name,
+    Size,
+    Modified,
+    /// File extension, then name.
+    Type,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Sort {
+    #[serde(default)]
+    pub key: SortKey,
+    #[serde(default)]
+    pub descending: bool,
+    /// Folders above files regardless of key (default true).
+    #[serde(default = "yes")]
+    pub dirs_first: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+impl Default for Sort {
+    fn default() -> Self {
+        Self { key: SortKey::Name, descending: false, dirs_first: true }
+    }
+}
+
+/// Answer to `open_dir` / `set_sort`, and the payload of `dir_changed`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DirView {
+    pub handle: u64,
+    pub path: PathBuf,
+    /// Bumped on every rescan or re-sort; pages carry it so a client can drop
+    /// rows fetched before a change.
+    pub generation: u64,
+    pub total: usize,
+    pub dirs: usize,
+    pub files: usize,
+    pub sort: Sort,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DirPage {
+    pub handle: u64,
+    pub generation: u64,
+    pub offset: usize,
+    pub entries: Vec<Entry>,
+}
+
+/// Unsolicited server -> client line: `{"event": "...", "params": {...}}`.
+/// Never carries an `id`, which is how a client tells it from a response.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "event", content = "params", rename_all = "snake_case")]
+pub enum Event {
+    /// The folder's contents changed; previously fetched pages are stale.
+    DirChanged(DirView),
+    /// The folder itself was deleted or moved away; the handle is closed.
+    DirGone { handle: u64, path: PathBuf },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -79,6 +160,8 @@ pub enum ErrorCode {
     BadRequest,
     NotFound,
     PermissionDenied,
+    /// Unknown or already closed `handle`.
+    NoSuchHandle,
     Io,
 }
 
@@ -175,6 +258,32 @@ mod tests {
         assert_eq!(
             serde_json::to_string(&err).unwrap(),
             r#"{"id":2,"error":{"code":"not_found","message":"x"}}"#
+        );
+    }
+
+    #[test]
+    fn open_dir_defaults_and_events() {
+        let req: Request =
+            serde_json::from_str(r#"{"id":3,"method":"open_dir","params":{"path":"/x"}}"#).unwrap();
+        assert_eq!(
+            req.call,
+            Call::OpenDir { path: "/x".into(), show_hidden: false, sort: Sort::default() }
+        );
+        let req: Request = serde_json::from_str(
+            r#"{"id":4,"method":"set_sort","params":{"handle":1,"sort":{"key":"size","descending":true}}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            req.call,
+            Call::SetSort {
+                handle: 1,
+                sort: Sort { key: SortKey::Size, descending: true, dirs_first: true }
+            }
+        );
+        let ev = Event::DirGone { handle: 2, path: "/x".into() };
+        assert_eq!(
+            serde_json::to_string(&ev).unwrap(),
+            r#"{"event":"dir_gone","params":{"handle":2,"path":"/x"}}"#
         );
     }
 
