@@ -1,7 +1,9 @@
-pragma Singleton
 import QtQuick
 
-// Stand-in for Ryoku.Ui tokens. Kura must not own colours: when built inside
+// Stand-in for Ryoku.Ui tokens. Deliberately not a QML singleton: Quickshell
+// and plain Qt handle singletons and qmldir files differently, and Kura must
+// load in both (tests run without Quickshell). Each pane holds one instance.
+// Kura must not own colours: when built inside
 // Ryoku this file is replaced by a thin re-export of Ryoku.Ui.Tokens, so the
 // frame retints with the wallpaper. Values here mirror Ryoku's defaults:
 // bone ink on black paper, hairlines, inversion for emphasis.

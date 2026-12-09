@@ -55,10 +55,11 @@ package() {
     install -Dm755 target/release/kurad "$pkgdir/usr/bin/kurad"
     install -Dm755 target/release/kura "$pkgdir/usr/bin/kura"
     install -Dm644 packaging/systemd/kurad.service "$pkgdir/usr/lib/systemd/user/kurad.service"
+    install -Dm644 packaging/systemd/kurad.socket "$pkgdir/usr/lib/systemd/user/kurad.socket"
     install -Dm644 packaging/systemd/kura-update-check.service "$pkgdir/usr/lib/systemd/user/kura-update-check.service"
     install -Dm644 packaging/systemd/kura-update-check.timer "$pkgdir/usr/lib/systemd/user/kura-update-check.timer"
     install -Dm644 packaging/kura.desktop "$pkgdir/usr/share/applications/kura.desktop"
     install -dm755 "$pkgdir/usr/share/kura/qml"
-    install -m644 app/kura/*.qml app/kura/qmldir "$pkgdir/usr/share/kura/qml/"
+    install -m644 app/kura/*.qml "$pkgdir/usr/share/kura/qml/"
     install -Dm644 README.md "$pkgdir/usr/share/doc/kura/README.md"
 }

@@ -3,7 +3,6 @@
 // The QML side stays thin: all file system work happens in kurad.
 import QtQuick
 import Quickshell
-import "."
 
 ShellRoot {
     id: shell
@@ -20,7 +19,7 @@ ShellRoot {
         title: "Kura"
         implicitWidth: 960
         implicitHeight: 640
-        color: Theme.paper
+        color: pane.theme.paper
 
         Browser {
             id: pane

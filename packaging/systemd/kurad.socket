@@ -1,0 +1,15 @@
+# Socket activation: the socket exists as soon as your user manager runs
+# (desktop login, SSH, or lingering), and kurad starts on first use.
+#   systemctl --user enable --now kurad.socket
+[Unit]
+Description=Kura file browser daemon socket
+Documentation=https://github.com/TheRoben-Dev/Kura
+
+[Socket]
+ListenStream=%t/kura/kurad.sock
+SocketMode=0600
+DirectoryMode=0700
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

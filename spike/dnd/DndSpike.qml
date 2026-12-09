@@ -110,7 +110,13 @@ Rectangle {
                                 color: tile.isSel ? "#0b0b0a" : root.ink
                             }
 
-                            HoverHandler { id: hover }
+                            // Grab the drag preview on hover: a grab needs a visible
+                            // window, and a drag always starts from a hovered row.
+                            HoverHandler {
+                                id: hover
+                                onHoveredChanged: if (hovered && tile.Window.window && tile.Window.window.visible)
+                                    tile.grabToImage(r => tile.Drag.imageSource = r.url, Qt.size(tile.width, tile.height))
+                            }
                             TapHandler {
                                 onTapped: {
                                     const s = Object.assign({}, root.selected)
@@ -142,7 +148,6 @@ Rectangle {
                             Drag.hotSpot.x: 12
                             Drag.hotSpot.y: 12
                             Drag.onDragFinished: dropAction => root.log(`drag finished: target accepted '${root.actionName(dropAction)}'`)
-                            Component.onCompleted: tile.grabToImage(r => tile.Drag.imageSource = r.url, Qt.size(tile.width, tile.height))
                         }
                     }
                 }
