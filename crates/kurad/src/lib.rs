@@ -5,5 +5,6 @@
 
 pub mod dirmodel;
 pub mod fs;
+pub mod places;
 pub mod server;
 pub mod snapshots;

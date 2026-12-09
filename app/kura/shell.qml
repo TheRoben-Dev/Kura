@@ -1,5 +1,5 @@
 // Kura entry point for Quickshell:
-//   quickshell -p app/kura/shell.qml            (kurad must be running)
+//   kura ui            (or: quickshell -p /usr/share/kura/qml/shell.qml)
 // The QML side stays thin: all file system work happens in kurad.
 import QtQuick
 import Quickshell
@@ -7,26 +7,26 @@ import Quickshell
 ShellRoot {
     id: shell
     readonly property string home: Quickshell.env("HOME") || "/"
-    readonly property string startPath: Quickshell.env("KURA_START") || home
 
     KuradClient {
         id: kurad
         readonly property string home: shell.home
-        onReady: pane.load(pane.path || shell.startPath)
+        onReady: kura.start()
     }
 
     FloatingWindow {
         title: "Kura"
-        implicitWidth: 960
-        implicitHeight: 640
-        color: pane.theme.paper
+        implicitWidth: 1280
+        implicitHeight: 800
+        color: "#0b0b0a"
 
-        Browser {
-            id: pane
+        Kura {
+            id: kura
             anchors.fill: parent
             focus: true
             client: kurad
-            Component.onCompleted: if (!kurad.connected) error = "waiting for kurad…"
+            home: shell.home
+            startPath: Quickshell.env("KURA_START") || shell.home
         }
     }
 }
