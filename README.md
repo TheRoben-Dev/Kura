@@ -2,6 +2,84 @@
 
 A keyboard-first file browser for the Ryoku Wayland desktop: a QML front end on
 `Ryoku.Ui` tokens, backed by `kurad`, a small Rust daemon that owns the index,
-thumbnails, file operations and watchers.
+thumbnails, file operations and watchers. Goal: become the only file browser
+on the machine, replacing Nautilus, including the system file picker.
 
-Status: early scaffolding. See open pull requests.
+## Status
+
+_Last updated: 2026-12-09 · week 1 of 13 · this file is kept current in every PR._
+
+### Done
+- **Repo scaffold**: Rust workspace (`kurad`, `kura` CLI, `kura-proto`), QML app, CI.
+- **kurad skeleton**: Unix socket IPC with line-delimited JSON; `ping`, `list_dir`, `snapshot_status`.
+- **Time-travel detection**: finds the innermost Btrfs subvolume holding a path and reports `not_btrfs`, `no_config`, or `available`. Tested on a layout with `@home` and a nested `@home/<user>`, where a `/home` snapper config does **not** cover the user's files.
+- **QML window**: list pane with keyboard navigation, path bar, hidden-file toggle and drag-out. Talks only to kurad.
+- **Auto-update**: installs as the pacman package `kura-git`, built from `main`. `kura update` rebuilds and reinstalls it, and a daily user timer checks for updates and sends a desktop notification. CI builds and installs the real package in an Arch container.
+
+### In progress
+- **Wayland drag-and-drop spike** (the pitch's top risk). The test bench is in `spike/dnd`, with three variants: a plain Qt window, a Quickshell floating window, and a layer-shell panel. Waiting on a run on Hyprland. See [docs/spikes/wayland-dnd.md](docs/spikes/wayland-dnd.md).
+
+### Next
+1. Act on the DnD results: decide whether the drop-down (Super+E) can stay a layer-shell panel.
+2. Week 2: directory model paged from kurad for 100k-entry folders, inotify watcher, sorting and views (grid, columns).
+3. Week 3: ops engine with an undo journal (copy, move, rename, trash), plus clipboard interop with Nautilus.
+4. Then, per the pitch: tabs and split panes, Quick Look, search index, portal FileChooser, and time travel UI.
+
+### Open questions
+- **License**: none chosen yet (`publish = false`, PKGBUILD says `custom:unlicensed`).
+- **Compositor**: Hyprland today, niri possibly later. Everything must stay compositor-agnostic.
+- **Snapper for home**: no config exists yet. Kura will offer to create one for the user's own subvolume (`/home/<user>`), not `/home`.
+- **`Ryoku.Ui` tokens**: `app/kura/Theme.qml` is a stand-in until Kura is wired to the real token module.
+
+## Install (CachyOS / Arch)
+
+```sh
+git clone https://github.com/TheRoben-Dev/Kura && cd Kura/packaging/arch
+makepkg -si                                   # builds kura-git from main
+systemctl --user daemon-reload
+systemctl --user enable --now kurad.service kura-update-check.timer
+kura ui                                       # or "Kura" in the launcher
+```
+
+### Updating
+
+```sh
+kura update --check     # compare the installed commit with main (exit 10 = update available)
+kura update             # rebuild and reinstall kura-git through makepkg/pacman, then restart kurad
+```
+
+The timer only checks for updates and never installs anything without you.
+Pacman owns every installed file, so `sudo pacman -R kura-git` removes Kura completely.
+Because `main` is what gets installed, changes only reach it through PRs with green CI.
+
+## Develop
+
+```sh
+make test        # cargo tests + headless QML tests (needs PySide6)
+make lint        # rustfmt + clippy -D warnings
+make run         # QML window from this checkout (needs quickshell, kurad running)
+make spike-dnd   # drag-and-drop spike
+make install     # dev install into ~/.local (no auto-update)
+```
+
+| Path | What |
+| --- | --- |
+| `crates/kurad` | Daemon: every file-system call lives here |
+| `crates/kura-cli` | `kura`: `ping`, `ls`, `snapshots`, `update`, `ui` |
+| `crates/kura-proto` | Wire protocol shared by every client |
+| `app/kura` | QML front end (Quickshell) |
+| `spike/` | One-question experiments |
+| `packaging/` | PKGBUILD, systemd user units, desktop file |
+
+Architecture and decisions: [docs/architecture.md](docs/architecture.md).
+
+## Keys
+
+| Key | Action |
+| --- | --- |
+| ↑ ↓ / j k | Move |
+| Enter / l / double-click | Open |
+| Backspace / h / Alt+↑ | Parent folder |
+| Ctrl+L | Edit path |
+| Ctrl+H | Toggle hidden files |
+| F5 | Refresh |

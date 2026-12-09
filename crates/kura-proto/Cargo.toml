@@ -1,0 +1,10 @@
+[package]
+name = "kura-proto"
+description = "Wire protocol shared by kurad, the kura CLI and the QML front end"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true

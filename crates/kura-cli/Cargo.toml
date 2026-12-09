@@ -1,0 +1,16 @@
+[package]
+name = "kura-cli"
+description = "kura: command line and keybind entry point for Kura"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "kura"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+kura-proto.workspace = true
+serde_json.workspace = true

@@ -1,0 +1,64 @@
+# Maintainer: Roben
+# Builds Kura from the repo's main branch. Install once:
+#   cd packaging/arch && makepkg -si
+# After that, `kura update` (or the daily check's notification) keeps it current.
+pkgname=kura-git
+pkgver=0.1.0.r0.g0000000
+pkgrel=1
+pkgdesc="Keyboard-first file browser for the Ryoku Wayland desktop (git main)"
+arch=('x86_64' 'aarch64')
+url="https://github.com/TheRoben-Dev/Kura"
+license=('custom:unlicensed')
+depends=('quickshell' 'qt6-declarative' 'qt6-wayland' 'git' 'glibc' 'gcc-libs')
+makedepends=('cargo')
+optdepends=('snapper: time travel through Btrfs snapshots'
+            'btrfs-progs: Btrfs subvolume tools'
+            'libnotify: desktop notification when an update is available')
+provides=('kura')
+conflicts=('kura')
+install=kura.install
+source=("kura::git+${url}.git#branch=${KURA_BRANCH:-main}")
+sha256sums=('SKIP')
+options=('!lto' '!debug')
+
+pkgver() {
+    cd kura
+    printf "%s.r%s.g%s" \
+        "$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)" \
+        "$(git rev-list --count HEAD)" \
+        "$(git rev-parse --short=7 HEAD)"
+}
+
+prepare() {
+    cd kura
+    export RUSTUP_TOOLCHAIN=stable
+    cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+    cd kura
+    export RUSTUP_TOOLCHAIN=stable
+    export CARGO_TARGET_DIR=target
+    export KURA_GIT_COMMIT="$(git rev-parse HEAD)"
+    cargo build --frozen --release --workspace
+}
+
+check() {
+    cd kura
+    export RUSTUP_TOOLCHAIN=stable
+    export CARGO_TARGET_DIR=target
+    cargo test --frozen --release --workspace
+}
+
+package() {
+    cd kura
+    install -Dm755 target/release/kurad "$pkgdir/usr/bin/kurad"
+    install -Dm755 target/release/kura "$pkgdir/usr/bin/kura"
+    install -Dm644 packaging/systemd/kurad.service "$pkgdir/usr/lib/systemd/user/kurad.service"
+    install -Dm644 packaging/systemd/kura-update-check.service "$pkgdir/usr/lib/systemd/user/kura-update-check.service"
+    install -Dm644 packaging/systemd/kura-update-check.timer "$pkgdir/usr/lib/systemd/user/kura-update-check.timer"
+    install -Dm644 packaging/kura.desktop "$pkgdir/usr/share/applications/kura.desktop"
+    install -dm755 "$pkgdir/usr/share/kura/qml"
+    install -m644 app/kura/*.qml app/kura/qmldir "$pkgdir/usr/share/kura/qml/"
+    install -Dm644 README.md "$pkgdir/usr/share/doc/kura/README.md"
+}

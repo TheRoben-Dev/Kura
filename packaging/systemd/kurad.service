@@ -1,0 +1,17 @@
+# User unit, installed by the kura-git package to /usr/lib/systemd/user/.
+#   systemctl --user enable --now kurad
+# `make install` rewrites ExecStart to ~/.local/bin for dev installs.
+[Unit]
+Description=Kura file browser daemon
+Documentation=https://github.com/TheRoben-Dev/Kura
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/kurad
+Restart=on-failure
+RestartSec=1
+
+[Install]
+WantedBy=graphical-session.target

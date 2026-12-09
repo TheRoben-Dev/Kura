@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Kura
+GenericName=File Browser
+Comment=Keyboard-first file browser for Ryoku
+Exec=kura ui
+Icon=system-file-manager
+Terminal=false
+Categories=System;FileTools;FileManager;
+MimeType=inode/directory;
+Keywords=files;folders;browser;explorer;
