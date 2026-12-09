@@ -40,3 +40,10 @@
   with `git ls-remote`. A daily user timer only checks and notifies, and never
   installs anything. Because `main` is what users install, CI also builds and
   installs the real package in an Arch container.
+- **Rows live in kurad, not QML.** `open_dir` returns a handle and a row
+  count; the ListView's model is just that count, and delegates pull
+  256-row pages (`dir_page`) as they scroll into view. Every page carries the
+  view's `generation`; a change (inotify, re-sort) bumps it, and the client
+  drops stale pages. Sort keys are byte strings built once per row, so
+  sorting is a memcmp. Events are unsolicited lines with an `event` field
+  and no `id`.

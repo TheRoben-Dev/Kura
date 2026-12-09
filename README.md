@@ -7,7 +7,7 @@ on the machine, replacing Nautilus, including the system file picker.
 
 ## Status
 
-_Last updated: 2026-12-09 · week 1 of 13, week 2 started · this file is kept current in every PR._
+_Last updated: 2026-12-09 · week 2 of 13 · this file is kept current in every PR._
 
 ### Done
 - **Repo scaffold**: Rust workspace (`kurad`, `kura` CLI, `kura-proto`), QML app, CI.
@@ -15,17 +15,18 @@ _Last updated: 2026-12-09 · week 1 of 13, week 2 started · this file is kept c
 - **Time-travel detection**: finds the innermost Btrfs subvolume holding a path and reports `not_btrfs`, `no_config`, or `available`. Tested on a layout with `@home` and a nested `@home/<user>`, where a `/home` snapper config does **not** cover the user's files.
 - **QML window**: list pane with keyboard navigation, path bar, hidden-file toggle and drag-out. Talks only to kurad.
 - **First-install fixes** (from the first real install on CachyOS + Hyprland): the window failed with `KuradClient is not a type` because Quickshell mishandled a hand-written `qmldir`, so the QML no longer uses one. kurad now starts through socket activation (`kurad.socket`), so it is reachable with or without a graphical session, including over SSH. `kura ui` finds the desktop's Wayland display when run from SSH. CI now launches the installed UI with the real Quickshell under headless Weston.
+- **Fast folders (week 2)**: kurad keeps each open folder as a sorted model (natural order, folders first, by name, size, modified or type). The window only fetches the 256-row pages it shows. On a 100k-file folder here, opening and sorting takes about 215 ms (target under 300 ms), a re-sort about 22 ms, and a page well under 1 ms (`cargo run --release -p kurad --example bench_open`). inotify watches open folders and pushes debounced `dir_changed` events, so files appear and disappear live. A deleted folder sends you to its parent.
 - **Auto-update**: installs as the pacman package `kura-git`, built from `main`. `kura update` rebuilds and reinstalls it, and a daily user timer checks for updates and sends a desktop notification. CI builds and installs the real package in an Arch container.
 
 ### In progress
 - **Wayland drag-and-drop spike** (the pitch's top risk). The test bench is in `spike/dnd`, with three variants: a plain Qt window, a Quickshell floating window, and a layer-shell panel. Waiting on a run on Hyprland. See [docs/spikes/wayland-dnd.md](docs/spikes/wayland-dnd.md).
-- **Week 2: fast folders**, on its own branch: a sorted, paged directory model in kurad for 100k-file folders, plus inotify live updates.
 
 ### Next
 1. Act on the DnD results: decide whether the drop-down (Super+E) can stay a layer-shell panel.
-2. Grid and Miller-column views on top of the week-2 model.
-3. Week 3: ops engine with an undo journal (copy, move, rename, trash), plus clipboard interop with Nautilus.
-4. Then, per the pitch: tabs and split panes, Quick Look, search index, portal FileChooser, and time travel UI.
+2. Grid and Miller-column views on top of the week-2 model, plus thumbnails streamed by viewport.
+3. Incremental updates: apply single inotify changes without rescanning the whole folder (today a change rescans it, debounced to 120 ms).
+4. Week 3: ops engine with an undo journal (copy, move, rename, trash), plus clipboard interop with Nautilus.
+5. Then, per the pitch: tabs and split panes, Quick Look, search index, portal FileChooser, and time travel UI.
 
 ### Open questions
 - **License**: none chosen yet (`publish = false`, PKGBUILD says `custom:unlicensed`).
@@ -85,4 +86,6 @@ Architecture and decisions: [docs/architecture.md](docs/architecture.md).
 | Backspace / h / Alt+↑ | Parent folder |
 | Ctrl+L | Edit path |
 | Ctrl+H | Toggle hidden files |
+| Home / End / Shift+G | First / last row |
+| Ctrl+1 … Ctrl+4 | Sort by name, size, modified, type (press again to reverse) |
 | F5 | Refresh |

@@ -3,6 +3,7 @@
 //! and snapshot access. Every front end (window, CLI, launcher, portal) talks
 //! to it over the line-delimited JSON socket defined in `kura-proto`.
 
+pub mod dirmodel;
 pub mod fs;
 pub mod server;
 pub mod snapshots;

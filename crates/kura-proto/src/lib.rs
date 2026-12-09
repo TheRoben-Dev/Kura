@@ -50,7 +50,9 @@ pub enum Call {
         show_hidden: bool,
     },
     /// Can this path have time travel, and if not, why not.
-    SnapshotStatus { path: PathBuf },
+    SnapshotStatus {
+        path: PathBuf,
+    },
     /// Open a live, sorted view of a folder. kurad keeps the rows and watches
     /// the folder; the client pages rows in with `dir_page` and gets a
     /// `dir_changed` event when they change. Closed with `close_dir` or when
@@ -61,12 +63,25 @@ pub enum Call {
         show_hidden: bool,
         #[serde(default)]
         sort: Sort,
+        /// Name of a row to locate (e.g. the folder just left with "up");
+        /// its index comes back as `select_index`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        select: Option<String>,
     },
     /// Rows `offset..offset+limit` of an open view (fewer at the end).
-    DirPage { handle: u64, offset: usize, limit: usize },
+    DirPage {
+        handle: u64,
+        offset: usize,
+        limit: usize,
+    },
     /// Re-sort an open view in place; answers like `open_dir`.
-    SetSort { handle: u64, sort: Sort },
-    CloseDir { handle: u64 },
+    SetSort {
+        handle: u64,
+        sort: Sort,
+    },
+    CloseDir {
+        handle: u64,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -97,7 +112,11 @@ fn yes() -> bool {
 
 impl Default for Sort {
     fn default() -> Self {
-        Self { key: SortKey::Name, descending: false, dirs_first: true }
+        Self {
+            key: SortKey::Name,
+            descending: false,
+            dirs_first: true,
+        }
     }
 }
 
@@ -113,6 +132,9 @@ pub struct DirView {
     pub dirs: usize,
     pub files: usize,
     pub sort: Sort,
+    /// Row index of `open_dir`'s `select` name, if it was asked for and found.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub select_index: Option<usize>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -267,7 +289,12 @@ mod tests {
             serde_json::from_str(r#"{"id":3,"method":"open_dir","params":{"path":"/x"}}"#).unwrap();
         assert_eq!(
             req.call,
-            Call::OpenDir { path: "/x".into(), show_hidden: false, sort: Sort::default() }
+            Call::OpenDir {
+                path: "/x".into(),
+                show_hidden: false,
+                sort: Sort::default(),
+                select: None
+            }
         );
         let req: Request = serde_json::from_str(
             r#"{"id":4,"method":"set_sort","params":{"handle":1,"sort":{"key":"size","descending":true}}}"#,
@@ -277,10 +304,17 @@ mod tests {
             req.call,
             Call::SetSort {
                 handle: 1,
-                sort: Sort { key: SortKey::Size, descending: true, dirs_first: true }
+                sort: Sort {
+                    key: SortKey::Size,
+                    descending: true,
+                    dirs_first: true
+                }
             }
         );
-        let ev = Event::DirGone { handle: 2, path: "/x".into() };
+        let ev = Event::DirGone {
+            handle: 2,
+            path: "/x".into(),
+        };
         assert_eq!(
             serde_json::to_string(&ev).unwrap(),
             r#"{"event":"dir_gone","params":{"handle":2,"path":"/x"}}"#

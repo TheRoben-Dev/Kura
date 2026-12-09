@@ -4,67 +4,111 @@ import QtQuick.Controls
 import QtQuick.Layouts
 
 // One pane: path bar, list, status line. Pure QtQuick: talks to kurad only
-// through `client.request(method, params, cb)`, so it runs without Quickshell
-// in tests (see app/tests).
+// through `client.request(method, params, cb)` and `client.event(name, params)`,
+// so it runs without Quickshell in tests (see app/tests).
+//
+// Rows live in kurad. The view only knows the row count and fetches pages of
+// PAGE rows as delegates scroll into view, so a 100k-file folder costs QML
+// the visible rows and nothing else.
 FocusScope {
     id: pane
     required property var client
     property Theme theme: Theme {}
+
+    readonly property int pageSize: 256
     property string path: ""
     property bool showHidden: false
     property string error: ""
+    property string sortKey: "name"       // name | size | modified | type
+    property bool sortDescending: false
+
+    // The open view in kurad.
+    property int handle: 0
+    property int generation: 0
+    property int total: 0
     property int dirCount: 0
     property int fileCount: 0
-    readonly property alias currentIndex: view.currentIndex
-    readonly property alias entries: model
+    // Bumped whenever cached rows change; delegates re-read through it.
+    property int revision: 0
+    property var _pages: ({})            // page index -> array of rows
+    property var _pending: ({})          // page index -> generation asked for
+    property var _wanted: ({})           // pages asked for during this frame
 
-    // selectName: row to put the cursor on after loading (e.g. the folder we
-    // just came out of); defaults to keeping the current row on a refresh.
+    readonly property alias currentIndex: view.currentIndex
+
+    function sortParams() { return { key: pane.sortKey, descending: pane.sortDescending, dirs_first: true } }
+
+    // Open `p` (or reload the current folder). `selectName` puts the cursor on
+    // that row once known, e.g. the folder we just came out of.
     function load(p, selectName) {
         const target = p || pane.path
-        pane.client.request("list_dir", { path: target, show_hidden: pane.showHidden }, (res, err) => {
+        const keep = selectName || (target === pane.path ? currentName() : "")
+        pane.client.request("open_dir", { path: target, show_hidden: pane.showHidden, sort: sortParams(), select: keep || undefined }, (res, err) => {
             if (err) { pane.error = err.message; return }
-            const keepName = selectName
-                || (target === pane.path && view.currentIndex >= 0 && view.currentIndex < model.count
-                    ? model.get(view.currentIndex).name : "")
+            if (pane.handle) pane.client.request("close_dir", { handle: pane.handle }, () => {})
             pane.error = ""
             pane.path = res.path
-            const rows = res.entries.slice().sort((a, b) => {
-                const ad = pane.isDir(a), bd = pane.isDir(b)
-                if (ad !== bd) return ad ? -1 : 1
-                return pane.naturalCompare(a.name, b.name)
-            })
-            model.clear()
-            let dirs = 0, sel = 0
-            rows.forEach((e, i) => {
-                const d = pane.isDir(e)
-                if (d) dirs++
-                if (e.name === keepName) sel = i
-                model.append({ name: e.name, dir: d, size: e.size, mtime: e.mtime, hidden: e.hidden, link: e.kind === "symlink" })
-            })
-            pane.dirCount = dirs
-            pane.fileCount = rows.length - dirs
-            view.currentIndex = rows.length ? sel : -1
+            pane.handle = res.handle
+            applyView(res)
+            view.currentIndex = res.total === 0 ? -1 : (res.select_index ?? 0)
+            view.positionViewAtIndex(Math.max(view.currentIndex, 0), ListView.Contain)
         })
     }
 
-    // QML's localeCompare ignores {numeric: true}, so split digit runs ourselves:
-    // "clip9" < "clip10", case-insensitive, then byte order as a tie-break.
-    function naturalCompare(a, b) {
-        const ra = a.toLowerCase().match(/\d+|\D+/g) || [], rb = b.toLowerCase().match(/\d+|\D+/g) || []
-        for (let i = 0; i < Math.min(ra.length, rb.length); i++) {
-            const x = ra[i], y = rb[i]
-            if (x === y) continue
-            const nx = /^\d/.test(x), ny = /^\d/.test(y)
-            if (nx && ny) {
-                const d = parseInt(x, 10) - parseInt(y, 10)
-                if (d !== 0) return d
-                return x.length - y.length
-            }
-            return x < y ? -1 : 1
-        }
-        if (ra.length !== rb.length) return ra.length - rb.length
-        return a < b ? -1 : a > b ? 1 : 0
+    function applyView(v) {
+        pane.generation = v.generation
+        pane.total = v.total
+        pane.dirCount = v.dirs
+        pane.fileCount = v.files
+        pane._pages = {}
+        pane._pending = {}
+        pane._wanted = {}
+        pane.revision++
+        if (view.currentIndex >= v.total) view.currentIndex = v.total - 1
+    }
+
+    function setSort(key) {
+        if (pane.sortKey === key) pane.sortDescending = !pane.sortDescending
+        else { pane.sortKey = key; pane.sortDescending = false }
+        // Reopen with the new order, keeping the cursor on the same file.
+        load(pane.path, currentName())
+    }
+
+    // Row `i`, or null while its page is loading. `rev` is only there so
+    // bindings re-evaluate when pages arrive.
+    function rowAt(i, rev) {
+        const page = Math.floor(i / pane.pageSize)
+        const rows = pane._pages[page]
+        if (rows) return rows[i - page * pane.pageSize] ?? null
+        // Never fetch from inside a binding: queue it and fetch after the
+        // current evaluation, once per page, however many rows asked.
+        pane._wanted[page] = true
+        Qt.callLater(pane._flushFetches)
+        return null
+    }
+
+    function _flushFetches() {
+        const pages = Object.keys(pane._wanted)
+        pane._wanted = {}
+        for (const p of pages) fetchPage(Number(p))
+    }
+
+    function fetchPage(page) {
+        if (pane._pending[page] === pane.generation) return
+        pane._pending[page] = pane.generation
+        const handle = pane.handle, gen = pane.generation
+        pane.client.request("dir_page", { handle, offset: page * pane.pageSize, limit: pane.pageSize }, (res, err) => {
+            if (err || handle !== pane.handle) return
+            // Rows from before a change are dropped; the change refetches.
+            if (res.generation !== pane.generation) return
+            pane._pages[page] = res.entries
+            pane.revision++
+        })
+    }
+
+    function currentName() {
+        const r = view.currentIndex >= 0 ? rowAt(view.currentIndex, pane.revision) : null
+        return r ? r.name : ""
     }
 
     function isDir(e) { return e.kind === "dir" || (e.kind === "symlink" && e.target_kind === "dir") }
@@ -73,10 +117,10 @@ FocusScope {
     function fileUrl(p) { return "file://" + p.split("/").map(encodeURIComponent).join("/") }
 
     function activate(i) {
-        if (i < 0 || i >= model.count) return
-        const row = model.get(i)
+        const row = i >= 0 ? rowAt(i, pane.revision) : null
+        if (!row) return
         const full = join(pane.path, row.name)
-        if (row.dir) load(full)
+        if (isDir(row)) load(full)
         else Qt.openUrlExternally(fileUrl(full))
     }
 
@@ -92,17 +136,36 @@ FocusScope {
         return (i === 0 ? n : n.toFixed(n < 10 ? 1 : 0)) + " " + u[i]
     }
 
-    Keys.onPressed: ev => {
-        if (ev.key === Qt.Key_Backspace || (ev.key === Qt.Key_Up && ev.modifiers & Qt.AltModifier) || ev.key === Qt.Key_H && !ev.modifiers) { up(); ev.accepted = true }
-        else if (ev.key === Qt.Key_Return || ev.key === Qt.Key_Enter || ev.key === Qt.Key_L && !ev.modifiers) { activate(view.currentIndex); ev.accepted = true }
-        else if (ev.key === Qt.Key_H && ev.modifiers & Qt.ControlModifier) { pane.showHidden = !pane.showHidden; load(); ev.accepted = true }
-        else if (ev.key === Qt.Key_J && !ev.modifiers) { view.incrementCurrentIndex(); ev.accepted = true }
-        else if (ev.key === Qt.Key_K && !ev.modifiers) { view.decrementCurrentIndex(); ev.accepted = true }
-        else if (ev.key === Qt.Key_L && ev.modifiers & Qt.ControlModifier) { pathField.forceActiveFocus(); pathField.selectAll(); ev.accepted = true }
-        else if (ev.key === Qt.Key_F5) { load(); ev.accepted = true }
+    Connections {
+        target: pane.client
+        function onEvent(name, params) {
+            if (params.handle !== pane.handle) return
+            if (name === "dir_changed") pane.applyView(params)
+            else if (name === "dir_gone") {
+                pane.handle = 0
+                pane.error = "This folder was deleted or moved"
+                pane.up()
+            }
+        }
     }
 
-    ListModel { id: model }
+    Keys.onPressed: ev => {
+        const ctrl = ev.modifiers & Qt.ControlModifier
+        if (ev.key === Qt.Key_Backspace || (ev.key === Qt.Key_Up && ev.modifiers & Qt.AltModifier) || ev.key === Qt.Key_H && !ev.modifiers) { up(); ev.accepted = true }
+        else if (ev.key === Qt.Key_Return || ev.key === Qt.Key_Enter || ev.key === Qt.Key_L && !ev.modifiers) { activate(view.currentIndex); ev.accepted = true }
+        else if (ev.key === Qt.Key_H && ctrl) { pane.showHidden = !pane.showHidden; load(); ev.accepted = true }
+        else if (ev.key === Qt.Key_J && !ev.modifiers) { view.incrementCurrentIndex(); ev.accepted = true }
+        else if (ev.key === Qt.Key_K && !ev.modifiers) { view.decrementCurrentIndex(); ev.accepted = true }
+        else if (ev.key === Qt.Key_G && ev.modifiers & Qt.ShiftModifier) { view.currentIndex = pane.total - 1; ev.accepted = true }
+        else if (ev.key === Qt.Key_Home) { view.currentIndex = pane.total ? 0 : -1; ev.accepted = true }
+        else if (ev.key === Qt.Key_End) { view.currentIndex = pane.total - 1; ev.accepted = true }
+        else if (ev.key === Qt.Key_L && ctrl) { pathField.forceActiveFocus(); pathField.selectAll(); ev.accepted = true }
+        else if (ev.key === Qt.Key_1 && ctrl) { setSort("name"); ev.accepted = true }
+        else if (ev.key === Qt.Key_2 && ctrl) { setSort("size"); ev.accepted = true }
+        else if (ev.key === Qt.Key_3 && ctrl) { setSort("modified"); ev.accepted = true }
+        else if (ev.key === Qt.Key_4 && ctrl) { setSort("type"); ev.accepted = true }
+        else if (ev.key === Qt.Key_F5) { load(); ev.accepted = true }
+    }
 
     Rectangle { anchors.fill: parent; color: pane.theme.paper }
 
@@ -130,21 +193,21 @@ FocusScope {
             Layout.fillHeight: true
             clip: true
             focus: true
-            model: model
+            model: pane.total
             keyNavigationEnabled: true
             highlightMoveDuration: 0
             reuseItems: true
+            // Fixed row height lets ListView place row 90,000 without
+            // instantiating anything above it.
             ScrollBar.vertical: ScrollBar {}
 
             delegate: Rectangle {
                 id: row
                 required property int index
-                required property string name
-                required property bool dir
-                required property bool link
-                required property bool hidden
-                required property real size
+                readonly property var entry: pane.rowAt(index, pane.revision)
+                readonly property bool dir: entry ? pane.isDir(entry) : false
                 readonly property bool current: ListView.isCurrentItem
+                readonly property string name: entry ? entry.name : ""
                 readonly property string fullPath: pane.join(pane.path, name)
                 width: ListView.view.width
                 height: pane.theme.rowHeight
@@ -162,13 +225,13 @@ FocusScope {
                     }
                     Label {
                         Layout.fillWidth: true
-                        text: row.name + (row.link ? "  →" : "")
+                        text: row.entry ? row.name + (row.entry.kind === "symlink" ? "  →" : "") : "…"
                         elide: Text.ElideMiddle
-                        color: row.current ? pane.theme.plateInk : (row.hidden ? pane.theme.inkDim : pane.theme.ink)
+                        color: row.current ? pane.theme.plateInk : (row.entry && row.entry.hidden ? pane.theme.inkDim : pane.theme.ink)
                         font.pixelSize: pane.theme.fontSize
                     }
                     Label {
-                        text: row.dir ? "" : pane.humanSize(row.size)
+                        text: row.entry && !row.dir ? pane.humanSize(row.entry.size) : ""
                         color: row.current ? pane.theme.plateInk : pane.theme.inkDim
                         font.pixelSize: pane.theme.fontSizeSmall
                     }
@@ -180,7 +243,7 @@ FocusScope {
                 }
 
                 // Drag out, same mechanism the week-1 spike proves (spike/dnd).
-                DragHandler { id: dragger; target: null }
+                DragHandler { id: dragger; target: null; enabled: !!row.entry }
                 Drag.active: dragger.active
                 Drag.dragType: Drag.Automatic
                 Drag.supportedActions: Qt.CopyAction | Qt.MoveAction | Qt.LinkAction
@@ -200,7 +263,7 @@ FocusScope {
                 x: pane.theme.unit * 2
                 text: pane.error
                     ? pane.error
-                    : `${pane.dirCount} folders · ${pane.fileCount} files${pane.showHidden ? " · hidden shown" : ""}`
+                    : `${pane.dirCount} folders · ${pane.fileCount} files · by ${pane.sortKey}${pane.sortDescending ? " ↓" : ""}${pane.showHidden ? " · hidden shown" : ""}`
                 color: pane.error ? pane.theme.ink : pane.theme.inkDim
                 font.bold: !!pane.error
                 font.pixelSize: pane.theme.fontSizeSmall

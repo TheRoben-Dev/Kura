@@ -49,3 +49,155 @@ async fn ping_list_errors() {
     assert_eq!(r[3]["error"]["code"], "bad_request");
     assert!(r[4]["result"]["state"].is_string());
 }
+
+struct Client {
+    rd: tokio::io::Lines<BufReader<tokio::net::unix::OwnedReadHalf>>,
+    wr: tokio::net::unix::OwnedWriteHalf,
+    _dir: tempfile::TempDir,
+}
+
+impl Client {
+    async fn start() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let sock = dir.path().join("kurad.sock");
+        let listener = UnixListener::bind(&sock).unwrap();
+        let ctx = Context {
+            snapper_config_dir: dir.path().join("no-snapper"),
+        };
+        tokio::spawn(serve(listener, ctx));
+        let (rd, wr) = UnixStream::connect(&sock).await.unwrap().into_split();
+        Client {
+            rd: BufReader::new(rd).lines(),
+            wr,
+            _dir: dir,
+        }
+    }
+
+    async fn send(&mut self, v: Value) {
+        self.wr
+            .write_all(format!("{v}\n").as_bytes())
+            .await
+            .unwrap();
+    }
+
+    /// Next line matching `pred`, skipping others; panics after 3 s.
+    async fn until(&mut self, pred: impl Fn(&Value) -> bool) -> Value {
+        let fut = async {
+            loop {
+                let l = self.rd.next_line().await.unwrap().unwrap();
+                let v: Value = serde_json::from_str(&l).unwrap();
+                if pred(&v) {
+                    return v;
+                }
+            }
+        };
+        tokio::time::timeout(std::time::Duration::from_secs(3), fut)
+            .await
+            .expect("timed out")
+    }
+
+    async fn call(&mut self, id: u64, method: &str, params: Value) -> Value {
+        self.send(json!({"id": id, "method": method, "params": params}))
+            .await;
+        self.until(|v| v["id"] == id).await
+    }
+}
+
+#[tokio::test]
+async fn open_page_sort_close() {
+    let data = tempfile::tempdir().unwrap();
+    for (name, size) in [("clip10.mkv", 10), ("clip9.mkv", 900), ("Notes", 0)] {
+        if size == 0 {
+            std::fs::create_dir(data.path().join(name)).unwrap();
+        } else {
+            std::fs::write(data.path().join(name), vec![0u8; size]).unwrap();
+        }
+    }
+    let p = data.path().to_str().unwrap();
+    let mut c = Client::start().await;
+
+    let v = c
+        .call(1, "open_dir", json!({"path": p, "select": "clip10.mkv"}))
+        .await;
+    let view = &v["result"];
+    assert_eq!(view["select_index"], 2);
+    assert_eq!(
+        (
+            view["total"].as_u64(),
+            view["dirs"].as_u64(),
+            view["files"].as_u64()
+        ),
+        (Some(3), Some(1), Some(2))
+    );
+    let h = view["handle"].as_u64().unwrap();
+
+    let page = c
+        .call(
+            2,
+            "dir_page",
+            json!({"handle": h, "offset": 0, "limit": 10}),
+        )
+        .await;
+    let names: Vec<_> = page["result"]["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["Notes", "clip9.mkv", "clip10.mkv"]);
+
+    let v = c
+        .call(
+            3,
+            "set_sort",
+            json!({"handle": h, "sort": {"key": "size", "descending": true}}),
+        )
+        .await;
+    assert!(v["result"]["generation"].as_u64() > view["generation"].as_u64());
+    let page = c
+        .call(4, "dir_page", json!({"handle": h, "offset": 1, "limit": 1}))
+        .await;
+    assert_eq!(page["result"]["entries"][0]["name"], "clip9.mkv");
+
+    assert!(c.call(5, "close_dir", json!({"handle": h})).await["error"].is_null());
+    assert_eq!(
+        c.call(6, "dir_page", json!({"handle": h, "offset": 0, "limit": 1}))
+            .await["error"]["code"],
+        "no_such_handle"
+    );
+}
+
+#[tokio::test]
+async fn live_updates_and_gone() {
+    let data = tempfile::tempdir().unwrap();
+    let sub = data.path().join("watched");
+    std::fs::create_dir(&sub).unwrap();
+    let mut c = Client::start().await;
+    let v = c.call(1, "open_dir", json!({"path": sub})).await;
+    let h = v["result"]["handle"].as_u64().unwrap();
+    assert_eq!(v["result"]["total"], 0);
+
+    // A burst of changes arrives as few (debounced) events; the last one has the final count.
+    for i in 0..50 {
+        std::fs::write(sub.join(format!("f{i}")), b"x").unwrap();
+    }
+    let mut changes = 0;
+    loop {
+        let ev = c.until(|v| v["event"] == "dir_changed").await;
+        changes += 1;
+        assert_eq!(ev["params"]["handle"], h);
+        if ev["params"]["total"] == 50 {
+            break;
+        }
+    }
+    assert!(changes < 10, "not debounced: {changes} events for 50 files");
+
+    std::fs::remove_dir_all(&sub).unwrap();
+    let ev = c.until(|v| v["event"] == "dir_gone").await;
+    assert_eq!(ev["params"]["handle"], h);
+    assert_eq!(
+        c.call(9, "dir_page", json!({"handle": h, "offset": 0, "limit": 1}))
+            .await["error"]["code"],
+        "no_such_handle"
+    );
+}
