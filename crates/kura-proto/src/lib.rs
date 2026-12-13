@@ -90,6 +90,82 @@ pub enum Call {
     GitStatus {
         path: PathBuf,
     },
+    /// Start a file operation. Answers `OpStarted` at once; progress and the
+    /// outcome arrive as `op_progress` / `op_done` events, sent to every
+    /// connected client (so the CLI and the window see each other's ops).
+    OpStart(Op),
+    /// Ask a running op to stop. Whatever finished stays, and is undoable.
+    OpCancel {
+        op: u64,
+    },
+    /// Reverse the most recent undoable op. Answers `OpStarted`; fails with
+    /// `not_found` when there is nothing to undo.
+    Undo,
+    /// Ops still running, e.g. for a window opened mid-copy.
+    Ops,
+}
+
+/// A file operation. kurad never overwrites: a name clash gets a free name
+/// ("a (2).txt"), and a rename onto an existing name fails.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Op {
+    Copy {
+        sources: Vec<PathBuf>,
+        dest: PathBuf,
+    },
+    Move {
+        sources: Vec<PathBuf>,
+        dest: PathBuf,
+    },
+    /// freedesktop.org Trash (home trash, or `$topdir/.Trash-$uid` on other drives).
+    Trash {
+        paths: Vec<PathBuf>,
+    },
+    Rename {
+        path: PathBuf,
+        name: String,
+    },
+    /// Empty `name` means "New folder".
+    Mkdir {
+        dir: PathBuf,
+        #[serde(default)]
+        name: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct OpStarted {
+    pub op: u64,
+    /// Short human label, e.g. "Copying 3 items to Downloads".
+    pub label: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct OpProgress {
+    pub op: u64,
+    pub label: String,
+    pub total_bytes: u64,
+    pub done_bytes: u64,
+    pub total_items: u64,
+    pub done_items: u64,
+    /// Name of the item being worked on.
+    pub current: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct OpDone {
+    pub op: u64,
+    pub label: String,
+    /// Set when the op failed or was cancelled; what finished before stays.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    pub cancelled: bool,
+    /// Where things ended up (copies, moved items, renamed or new folder),
+    /// so the UI can select them.
+    pub paths: Vec<PathBuf>,
+    /// Whether `undo` would now reverse this op.
+    pub undoable: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -187,7 +263,12 @@ pub enum Event {
     /// The folder's contents changed; previously fetched pages are stale.
     DirChanged(DirView),
     /// The folder itself was deleted or moved away; the handle is closed.
-    DirGone { handle: u64, path: PathBuf },
+    DirGone {
+        handle: u64,
+        path: PathBuf,
+    },
+    OpProgress(OpProgress),
+    OpDone(OpDone),
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -218,6 +299,8 @@ pub enum ErrorCode {
     PermissionDenied,
     /// Unknown or already closed `handle`.
     NoSuchHandle,
+    /// The target name is taken; nothing was changed.
+    AlreadyExists,
     Io,
 }
 
@@ -353,6 +436,41 @@ mod tests {
             serde_json::to_string(&ev).unwrap(),
             r#"{"event":"dir_gone","params":{"handle":2,"path":"/x"}}"#
         );
+    }
+
+    #[test]
+    fn op_wire_format() {
+        let req: Request = serde_json::from_str(
+            r#"{"id":5,"method":"op_start","params":{"kind":"copy","sources":["/a"],"dest":"/b"}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            req.call,
+            Call::OpStart(Op::Copy {
+                sources: vec!["/a".into()],
+                dest: "/b".into()
+            })
+        );
+        let req: Request = serde_json::from_str(
+            r#"{"id":6,"method":"op_start","params":{"kind":"mkdir","dir":"/x"}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            req.call,
+            Call::OpStart(Op::Mkdir {
+                dir: "/x".into(),
+                name: String::new()
+            })
+        );
+        let undo: Request = serde_json::from_str(r#"{"id":7,"method":"undo"}"#).unwrap();
+        assert_eq!(undo.call, Call::Undo);
+        let ev = Event::OpProgress(OpProgress {
+            op: 1,
+            ..Default::default()
+        });
+        assert!(serde_json::to_string(&ev)
+            .unwrap()
+            .starts_with(r#"{"event":"op_progress","params":{"op":1,"#));
     }
 
     #[test]

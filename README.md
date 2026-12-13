@@ -18,17 +18,18 @@ _Last updated: 2026-12-13 · week 3 of 13 · this file is kept current in every 
   - **Path bar**: back, forward and up, clickable breadcrumbs (Ctrl+L or double-click to type a path), a git badge showing branch and changed count, the search box, and the view switcher.
   - **Views**: List (sortable Name, Type, Size and Modified columns), Grid, and Columns. Columns is a Miller view showing the parent folder, the current folder, and the selected folder's contents, each live. ← and → move between levels.
   - **Inspector**: type, size, 24-hour modified time, location, git, and versions from snapshot detection.
-  - **Status bar**: counts, selection, sort order, key hints and kurad state.
+  - **Status bar**: counts, selection, sort order, key hints, kurad state, and the progress of running file operations.
   - **Not built yet**: Search, Saved searches, Remote, the Gallery view, Quick Look, Versions and Terminal are shown disabled, each labelled with the week it lands. The style is bone ink on black paper with hairlines, a bone plate marks the selection, and section labels carry kanji glosses. Screenshots are below; CI regenerates them on every PR.
 - **First-install fixes** (from the first real install on CachyOS + Hyprland): the window failed with `KuradClient is not a type` because Quickshell mishandled a hand-written `qmldir`, so the QML no longer uses one. kurad now starts through socket activation (`kurad.socket`), so it is reachable with or without a graphical session, including over SSH. `kura ui` finds the desktop's Wayland display when run from SSH. CI now launches the installed UI with the real Quickshell under headless Weston.
 - **Fast folders (week 2)**: kurad keeps each open folder as a sorted model (natural order, folders first, by name, size, modified or type). The window only fetches the 256-row pages it shows. On a 100k-file folder here, opening and sorting takes about 215 ms (target under 300 ms), a re-sort about 22 ms, and a page well under 1 ms (`cargo run --release -p kurad --example bench_open`). inotify watches open folders and pushes debounced `dir_changed` events, so files appear and disappear live. A deleted folder sends you to its parent.
+- **File operations (week 3–4)**: copy, cut and paste (Ctrl+C/X/V), F2 rename, Del to Trash, Ctrl+Shift+N new folder and Ctrl+Z undo. Multi-select with Shift+arrows, Shift+click, Ctrl+click and Ctrl+A. kurad does all the work in the background: copies use reflinks (`FICLONE`) on Btrfs and `copy_file_range` elsewhere; nothing is ever overwritten (a clash becomes "name (2).ext", renames use `RENAME_NOREPLACE`); files are written to a hidden partial name and renamed into place, so a cancelled or failed copy never leaves half a file; a cross-device move removes the source only after the copy is synced. Trash follows the freedesktop spec (home Trash, or `.Trash-$uid` on other drives), so it shows up in Nautilus and `gio trash` too. Progress, with cancel (Esc or ✕), shows in the status bar and is broadcast to every client. The undo journal survives restarts (`$XDG_STATE_HOME/kura/undo.json`, last 100 ops). Undo never deletes: undoing a copy moves the copies to the Trash.
 - **Auto-update**: installs as the pacman package `kura-git`, built from `main`. `kura update` rebuilds and reinstalls it, and a daily user timer checks for updates and sends a desktop notification. CI builds and installs the real package in an Arch container.
 
 ### In progress
 - **Wayland drag-and-drop spike** (the pitch's top risk). The test bench is in `spike/dnd`, with three variants: a plain Qt window, a Quickshell floating window, and a layer-shell panel. Waiting on a run on Hyprland. See [docs/spikes/wayland-dnd.md](docs/spikes/wayland-dnd.md).
 
 ### Next
-1. Ops engine with an undo journal: copy, move, rename and trash (Ctrl+C/X/V, F2, Del, Ctrl+Z), plus clipboard interop with Nautilus. This is the next PR.
+1. Clipboard interop with other apps (`x-special/gnome-copied-files` / `text/uri-list`, so Ctrl+C in Kura pastes in Nautilus and the reverse); dropping files into Kura runs the same copy/move ops; a context menu for the ops.
 2. Act on the DnD results: decide whether the drop-down (Super+E) can stay a layer-shell panel.
 3. Gallery view and thumbnails streamed by viewport.
 4. Incremental updates: apply single inotify changes without rescanning the whole folder (today a change rescans it, debounced to 120 ms).
@@ -48,6 +49,8 @@ These are rendered headless from the real QML on sample data (`make screenshots`
 ![List view](docs/screenshots/kura-list.png)
 ![Grid view](docs/screenshots/kura-grid.png)
 ![Columns view](docs/screenshots/kura-columns.png)
+![New folder prompt](docs/screenshots/kura-rename.png)
+![Move in progress](docs/screenshots/kura-progress.png)
 
 ## Install (CachyOS / Arch)
 
@@ -107,3 +110,10 @@ Architecture and decisions: [docs/architecture.md](docs/architecture.md).
 | Home / End / Shift+G | First / last row |
 | Ctrl+1 … Ctrl+4 | Sort by name, size, modified, type (press again to reverse) |
 | F5 | Refresh |
+| Shift+↑ ↓ / Shift+click / Ctrl+click / Ctrl+A / Esc | Extend / toggle / select all / clear selection |
+| Ctrl+C / Ctrl+X / Ctrl+V | Copy / cut / paste (into the current folder) |
+| F2 | Rename |
+| Del | Move to Trash |
+| Ctrl+Shift+N | New folder |
+| Ctrl+Z | Undo the last file operation |
+| Esc (while an op runs) | Cancel it |

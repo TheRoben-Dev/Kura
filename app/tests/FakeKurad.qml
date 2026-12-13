@@ -57,7 +57,7 @@ QtObject {
             const e = fs[p.path]
             if (!e) return answer(cb, null, { code: "not_found", message: "No such file or directory (os error 2)" })
             const h = nextHandle++
-            views[h] = { path: p.path, rows: sorted(e.filter(x => p.show_hidden || !x.hidden), p.sort), sort: p.sort }
+            views[h] = { path: p.path, rows: sorted(e.filter(x => p.show_hidden || !x.hidden), p.sort), sort: p.sort, hidden: p.show_hidden }
             const v = view(h)
             if (p.select) { const i = views[h].rows.findIndex(r => r.name === p.select); if (i >= 0) v.select_index = i }
             return answer(cb, v)
@@ -81,7 +81,105 @@ QtObject {
             { name: "VENTOY", path: "/run/media/roben/VENTOY", fstype: "exfat", size: 64000000000, used: 11200000000, removable: true }
         ])
         if (method === "git_status") return answer(cb, p.path.startsWith("/home/roben/Projects/partlab") ? { root: "/home/roben/Projects/partlab", branch: "main", changed: 2 } : null)
+        if (method === "op_start") return answer(cb, startOp(p))
+        if (method === "undo") {
+            const u = journal.pop()
+            if (!u) return answer(cb, null, { code: "not_found", message: "nothing to undo" })
+            return answer(cb, run("Undo: " + u.label, () => { u.revert(); return { paths: u.restored, undoable: false } }))
+        }
+        if (method === "op_cancel") return answer(cb, null)
+        if (method === "ops") return answer(cb, held.map(h => h.progress))
         if (method === "snapshot_status") return answer(cb, { state: "no_config", subvolume: "/home/roben" })
         return answer(cb, null, { code: "bad_request", message: "unknown method " + method })
     }
+
+    // ---- File ops, in memory. `holdOps` parks ops half way (for the
+    // progress screenshot) until releaseOps().
+    property bool holdOps: false
+    property var held: []
+    property var journal: []
+    property int nextOp: 1
+
+    function base(p) { return p.slice(p.lastIndexOf("/") + 1) }
+    function dirOf(p) { const i = p.lastIndexOf("/"); return i <= 0 ? "/" : p.slice(0, i) }
+    function find(p) { return (fs[dirOf(p)] || []).find(e => e.name === base(p)) }
+    function freeName(dir, name) {
+        const taken = n => (fs[dir] || []).some(e => e.name === n)
+        if (!taken(name)) return name
+        const dot = name.lastIndexOf("."), stem = dot > 0 ? name.slice(0, dot) : name, ext = dot > 0 ? name.slice(dot) : ""
+        for (let i = 2; ; i++) if (!taken(`${stem} (${i})${ext}`)) return `${stem} (${i})${ext}`
+    }
+    function put(dir, entry) { fs[dir] = (fs[dir] || []).concat([entry]) }
+    function drop(p) { fs[dirOf(p)] = (fs[dirOf(p)] || []).filter(e => e.name !== base(p)) }
+    function changed() {
+        for (const h in views) {
+            const v = views[h]
+            if (!fs[v.path]) continue
+            v.rows = sorted(fs[v.path].filter(x => v.hidden || !x.hidden), v.sort)
+            event("dir_changed", view(Number(h)))
+        }
+    }
+    function label(p) {
+        const n = ps => ps.length === 1 ? `“${base(ps[0])}”` : `${ps.length} items`
+        if (p.kind === "copy") return `Copy ${n(p.sources)} to ${base(p.dest)}`
+        if (p.kind === "move") return `Move ${n(p.sources)} to ${base(p.dest)}`
+        if (p.kind === "trash") return `Move ${n(p.paths)} to Trash`
+        if (p.kind === "rename") return `Rename “${base(p.path)}” to “${p.name}”`
+        return "New folder"
+    }
+    function startOp(p) {
+        const lbl = label(p)
+        return run(lbl, () => {
+            if (p.kind === "copy" || p.kind === "move") {
+                const out = [], pairs = []
+                for (const s of p.sources) {
+                    const e = find(s)
+                    if (!e) continue
+                    const to = p.dest + "/" + freeName(p.dest, e.name)
+                    put(p.dest, Object.assign({}, e, { name: base(to) }))
+                    if (p.kind === "move") drop(s)
+                    out.push(to); pairs.push([s, to, e])
+                }
+                journal.push({ label: lbl, restored: p.kind === "move" ? pairs.map(x => x[0]) : [], revert: () => {
+                    for (const [s, to, e] of pairs) { drop(to); if (p.kind === "move") put(dirOf(s), e) }
+                } })
+                return { paths: out, undoable: out.length > 0 }
+            }
+            if (p.kind === "trash") {
+                const gone = p.paths.map(x => [x, find(x)]).filter(x => x[1])
+                for (const [x] of gone) drop(x)
+                journal.push({ label: lbl, restored: gone.map(x => x[0]), revert: () => { for (const [x, e] of gone) put(dirOf(x), e) } })
+                return { paths: [], undoable: gone.length > 0 }
+            }
+            if (p.kind === "rename") {
+                const e = find(p.path), to = dirOf(p.path) + "/" + p.name
+                if (find(to)) return { error: `“${p.name}” already exists (os error 17)` }
+                drop(p.path); put(dirOf(p.path), Object.assign({}, e, { name: p.name }))
+                journal.push({ label: lbl, restored: [p.path], revert: () => { drop(to); put(dirOf(p.path), e) } })
+                return { paths: [to], undoable: true }
+            }
+            const to = p.dir + "/" + freeName(p.dir, p.name || "New folder")
+            put(p.dir, d(base(to), 0))
+            fs[to] = []
+            journal.push({ label: lbl, restored: [], revert: () => drop(to) })
+            return { paths: [to], undoable: true }
+        })
+    }
+    // Answer like kurad: op id now, op_progress, then op_done (+ dir_changed).
+    function run(lbl, work) {
+        const op = nextOp++
+        const progress = { op, label: lbl, total_bytes: 1460000000, done_bytes: 584000000, total_items: 3, done_items: 1, current: "ryoku-1.0-x86_64.iso" }
+        const finish = () => {
+            const r = work()
+            changed()
+            event("op_done", { op, label: lbl, error: r.error, cancelled: false, paths: r.paths || [], undoable: !!r.undoable })
+        }
+        Qt.callLater(() => {
+            event("op_progress", progress)
+            if (holdOps) held.push({ progress, finish })
+            else Qt.callLater(finish)
+        })
+        return { op, label: lbl }
+    }
+    function releaseOps() { const h = held; held = []; for (const x of h) x.finish() }
 }

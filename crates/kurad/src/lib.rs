@@ -5,6 +5,8 @@
 
 pub mod dirmodel;
 pub mod fs;
+pub mod jobs;
+pub mod ops;
 pub mod places;
 pub mod server;
 pub mod snapshots;

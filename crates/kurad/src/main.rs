@@ -92,7 +92,7 @@ async fn main() -> Result<()> {
 
     let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     let res = tokio::select! {
-        r = server::serve(listener, Context { snapper_config_dir: args.snapper_config_dir }) => r.map_err(Into::into),
+        r = server::serve(listener, Context { snapper_config_dir: args.snapper_config_dir, ..Context::default() }) => r.map_err(Into::into),
         _ = tokio::signal::ctrl_c() => Ok(()),
         _ = term.recv() => Ok(()),
     };

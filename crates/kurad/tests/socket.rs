@@ -9,9 +9,7 @@ async fn roundtrip(lines: &[Value]) -> Vec<Value> {
     let dir = tempfile::tempdir().unwrap();
     let sock = dir.path().join("kurad.sock");
     let listener = UnixListener::bind(&sock).unwrap();
-    let ctx = Context {
-        snapper_config_dir: dir.path().join("no-snapper"),
-    };
+    let ctx = Context::isolated(dir.path().join("no-snapper"));
     tokio::spawn(serve(listener, ctx));
 
     let stream = UnixStream::connect(&sock).await.unwrap();
@@ -61,9 +59,7 @@ impl Client {
         let dir = tempfile::tempdir().unwrap();
         let sock = dir.path().join("kurad.sock");
         let listener = UnixListener::bind(&sock).unwrap();
-        let ctx = Context {
-            snapper_config_dir: dir.path().join("no-snapper"),
-        };
+        let ctx = Context::isolated(dir.path().join("no-snapper"));
         tokio::spawn(serve(listener, ctx));
         let (rd, wr) = UnixStream::connect(&sock).await.unwrap().into_split();
         Client {
@@ -200,4 +196,53 @@ async fn live_updates_and_gone() {
             .await["error"]["code"],
         "no_such_handle"
     );
+}
+
+#[tokio::test]
+async fn move_reports_and_undoes() {
+    let data = tempfile::tempdir().unwrap();
+    let (a, b) = (data.path().join("a"), data.path().join("b"));
+    std::fs::create_dir_all(&a).unwrap();
+    std::fs::create_dir_all(&b).unwrap();
+    std::fs::write(a.join("x.stl"), vec![1u8; 4096]).unwrap();
+    std::fs::write(b.join("x.stl"), "already here").unwrap();
+    let mut c = Client::start().await;
+
+    let v = c
+        .call(
+            1,
+            "op_start",
+            json!({"kind": "move", "sources": [a.join("x.stl")], "dest": b}),
+        )
+        .await;
+    let op = v["result"]["op"].as_u64().unwrap();
+    assert_eq!(v["result"]["label"], "Move “x.stl” to b");
+    let done = c
+        .until(|v| v["event"] == "op_done" && v["params"]["op"] == op)
+        .await;
+    // Never overwrite: the clash got a free name.
+    assert_eq!(
+        done["params"]["paths"][0],
+        b.join("x (2).stl").to_str().unwrap()
+    );
+    assert_eq!(done["params"]["undoable"], true);
+    assert_eq!(std::fs::read(b.join("x.stl")).unwrap(), b"already here");
+
+    let v = c.call(2, "undo", Value::Null).await;
+    let op = v["result"]["op"].as_u64().unwrap();
+    let done = c
+        .until(|v| v["event"] == "op_done" && v["params"]["op"] == op)
+        .await;
+    assert!(done["params"]["error"].is_null());
+    assert_eq!(std::fs::read(a.join("x.stl")).unwrap().len(), 4096);
+    assert!(!b.join("x (2).stl").exists());
+
+    let v = c.call(3, "undo", Value::Null).await;
+    assert_eq!(v["error"]["code"], "not_found");
+    let v = c
+        .call(4, "op_start", json!({"kind": "trash", "paths": []}))
+        .await;
+    assert_eq!(v["error"]["code"], "bad_request");
+    let v = c.call(5, "ops", Value::Null).await;
+    assert_eq!(v["result"], json!([]));
 }
