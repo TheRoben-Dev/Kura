@@ -27,6 +27,9 @@ QtObject {
             f("hero-shot.png", 6120000, 7200), f("hero-shot-dark.png", 5980000, 7100), f("turntable.mp4", 48200000, 86400 * 2),
             f("print-settings.json", 4800, 86400 * 8), f("tolerances.csv", 2100, 86400 * 12), f("ryoku-1.0-x86_64.iso", 1460000000, 86400 * 20)
         ],
+        "/home/roben/Projects/partlab/renders/v4": [f("bracket-v4-final.stl", 930000, 1500), f("bracket-v4-print.gcode", 2400000, 1200), f("notes.md", 820, 1300)],
+        "/home/roben/Projects/partlab/renders/archive": [d("2026-10"), d("2026-11"), f("bracket-v1.stl", 840000, 86400 * 60), f("bracket-v2.stl", 870000, 86400 * 45)],
+        "/home/roben/Projects/partlab/src": [f("main.rs", 9100, 86400), f("mesh.rs", 15300, 86400 * 2)],
         "/home/roben/Downloads": [f("ryoku-1.0-x86_64.iso", 1460000000, 86400), f("ryoku-1.0-x86_64.iso.sig", 566, 86400), f("OrcaSlicer_Linux.AppImage", 118000000, 3600 * 5),
                                   f("Invoice-RX9070XT-2026-11.pdf", 210000, 86400 * 3), f("CachyOS-kernel.tar.zst", 152000000, 7200)]
     })

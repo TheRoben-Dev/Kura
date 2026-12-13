@@ -20,6 +20,7 @@ Item {
     function setView(m) { kura.browserPane.viewMode = m }
     function go(p) { kura.go(p) }
     function clearSelection() { kura.browserPane.currentIndex = -1 }
+    function currentPath() { return kura.browserPane.path }
     function select(name) {
         const b = kura.browserPane
         for (let i = 0; i < b.total; i++) { const r = b.rowAt(i, b.revision); if (r && r.name === name) { b.currentIndex = i; return true } }

@@ -181,7 +181,7 @@ Rectangle {
                 model: [
                     { id: "grid", label: "Grid", ready: true, key: "Alt+1" },
                     { id: "list", label: "List", ready: true, key: "Alt+2" },
-                    { id: "columns", label: "Columns", ready: false, key: "" },
+                    { id: "columns", label: "Columns", ready: true, key: "Alt+3" },
                     { id: "gallery", label: "Gallery", ready: false, key: "" }
                 ]
                 delegate: Rectangle {
@@ -205,7 +205,7 @@ Rectangle {
                     HoverHandler { id: segHover; cursorShape: seg.modelData.ready ? Qt.PointingHandCursor : Qt.ArrowCursor }
                     TapHandler { enabled: seg.modelData.ready; onTapped: bar.viewModeRequested(seg.modelData.id) }
                     ToolTip.visible: segHover.hovered
-                    ToolTip.text: seg.modelData.ready ? `${seg.modelData.label} view (${seg.modelData.key})` : `${seg.modelData.label} view is coming (week 4)`
+                    ToolTip.text: seg.modelData.ready ? `${seg.modelData.label} view (${seg.modelData.key})` : `${seg.modelData.label} view arrives with thumbnails (week 5)`
                 }
             }
         }

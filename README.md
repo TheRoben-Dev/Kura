@@ -7,7 +7,7 @@ on the machine, replacing Nautilus, including the system file picker.
 
 ## Status
 
-_Last updated: 2026-12-09 · week 2 of 13 (UI shell pulled forward) · this file is kept current in every PR._
+_Last updated: 2026-12-13 · week 3 of 13 · this file is kept current in every PR._
 
 ### Done
 - **Repo scaffold**: Rust workspace (`kurad`, `kura` CLI, `kura-proto`), QML app, CI.
@@ -16,10 +16,10 @@ _Last updated: 2026-12-09 · week 2 of 13 (UI shell pulled forward) · this file
 - **Window UI** (pulled forward from later weeks so testing happens on the real layout). From left to right:
   - **Sidebar**: Places 場所 (Home, XDG folders, Trash, all live from kurad), Saved searches 保存, Devices 機器 (real mounts with usage bars, Btrfs subvolume mounts collapsed into one row) and Remote 遠隔.
   - **Path bar**: back, forward and up, clickable breadcrumbs (Ctrl+L or double-click to type a path), a git badge showing branch and changed count, the search box, and the view switcher.
-  - **Views**: List (sortable Name, Type, Size and Modified columns) and Grid.
+  - **Views**: List (sortable Name, Type, Size and Modified columns), Grid, and Columns. Columns is a Miller view showing the parent folder, the current folder, and the selected folder's contents, each live. ← and → move between levels.
   - **Inspector**: type, size, 24-hour modified time, location, git, and versions from snapshot detection.
   - **Status bar**: counts, selection, sort order, key hints and kurad state.
-  - **Not built yet**: Search, Saved searches, Remote, the Columns and Gallery views, Quick Look, Versions and Terminal are shown disabled, each labelled with the week it lands. The style is bone ink on black paper with hairlines, a bone plate marks the selection, and section labels carry kanji glosses. Screenshots are below; CI regenerates them on every PR.
+  - **Not built yet**: Search, Saved searches, Remote, the Gallery view, Quick Look, Versions and Terminal are shown disabled, each labelled with the week it lands. The style is bone ink on black paper with hairlines, a bone plate marks the selection, and section labels carry kanji glosses. Screenshots are below; CI regenerates them on every PR.
 - **First-install fixes** (from the first real install on CachyOS + Hyprland): the window failed with `KuradClient is not a type` because Quickshell mishandled a hand-written `qmldir`, so the QML no longer uses one. kurad now starts through socket activation (`kurad.socket`), so it is reachable with or without a graphical session, including over SSH. `kura ui` finds the desktop's Wayland display when run from SSH. CI now launches the installed UI with the real Quickshell under headless Weston.
 - **Fast folders (week 2)**: kurad keeps each open folder as a sorted model (natural order, folders first, by name, size, modified or type). The window only fetches the 256-row pages it shows. On a 100k-file folder here, opening and sorting takes about 215 ms (target under 300 ms), a re-sort about 22 ms, and a page well under 1 ms (`cargo run --release -p kurad --example bench_open`). inotify watches open folders and pushes debounced `dir_changed` events, so files appear and disappear live. A deleted folder sends you to its parent.
 - **Auto-update**: installs as the pacman package `kura-git`, built from `main`. `kura update` rebuilds and reinstalls it, and a daily user timer checks for updates and sends a desktop notification. CI builds and installs the real package in an Arch container.
@@ -28,12 +28,11 @@ _Last updated: 2026-12-09 · week 2 of 13 (UI shell pulled forward) · this file
 - **Wayland drag-and-drop spike** (the pitch's top risk). The test bench is in `spike/dnd`, with three variants: a plain Qt window, a Quickshell floating window, and a layer-shell panel. Waiting on a run on Hyprland. See [docs/spikes/wayland-dnd.md](docs/spikes/wayland-dnd.md).
 
 ### Next
-1. Your first test pass on the real UI.
+1. Ops engine with an undo journal: copy, move, rename and trash (Ctrl+C/X/V, F2, Del, Ctrl+Z), plus clipboard interop with Nautilus. This is the next PR.
 2. Act on the DnD results: decide whether the drop-down (Super+E) can stay a layer-shell panel.
-3. Miller-column and Gallery views, plus thumbnails streamed by viewport.
+3. Gallery view and thumbnails streamed by viewport.
 4. Incremental updates: apply single inotify changes without rescanning the whole folder (today a change rescans it, debounced to 120 ms).
-5. Week 3: ops engine with an undo journal (copy, move, rename, trash), plus clipboard interop with Nautilus.
-6. Then, per the pitch: tabs and split panes, Quick Look, search index, portal FileChooser, and time travel UI.
+5. Then, per the pitch: tabs and split panes, Quick Look, search index, portal FileChooser, and time travel UI.
 
 ### Open questions
 - **License**: none chosen yet (`publish = false`, PKGBUILD says `custom:unlicensed`).
@@ -48,6 +47,7 @@ These are rendered headless from the real QML on sample data (`make screenshots`
 
 ![List view](docs/screenshots/kura-list.png)
 ![Grid view](docs/screenshots/kura-grid.png)
+![Columns view](docs/screenshots/kura-columns.png)
 
 ## Install (CachyOS / Arch)
 
@@ -99,8 +99,9 @@ Architecture and decisions: [docs/architecture.md](docs/architecture.md).
 | Enter / l / double-click | Open |
 | Backspace / h / Alt+↑ | Parent folder |
 | Ctrl+L | Edit path |
-| Alt+← / Alt+→ | Back / forward |
-| Alt+1 / Alt+2 | Grid / List view |
+| Alt+← / Alt+→, mouse side buttons | Back / forward |
+| Alt+1 / Alt+2 / Alt+3 | Grid / List / Columns view |
+| ← / → (Columns view) | Parent column / into folder |
 | Ctrl+B / Ctrl+I | Toggle sidebar / inspector |
 | Ctrl+H | Toggle hidden files |
 | Home / End / Shift+G | First / last row |

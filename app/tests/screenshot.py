@@ -49,11 +49,42 @@ settle()
 call("select", "hero-shot.png")
 shot("kura-grid.png")
 
+call("setView", "columns")
+settle()
+call("select", "v4")
+shot("kura-columns.png")
+
 call("setView", "list")
 call("go", "/home/roben/Downloads")
 settle()
 call("clearSelection")
 shot("kura-downloads.png")
+
+# Mouse side buttons: Back returns to the previous folder, Forward again.
+from PySide6.QtCore import QEvent, QPointF
+from PySide6.QtGui import QMouseEvent
+
+
+def side_button(button):
+    pos = QPointF(640, 400)
+    for t in (QEvent.MouseButtonPress, QEvent.MouseButtonRelease):
+        ev = QMouseEvent(t, pos, view.mapToGlobal(pos), button, button if t == QEvent.MouseButtonPress else Qt.NoButton, Qt.NoModifier)
+        QGuiApplication.sendEvent(view, ev)
+    settle(150)
+
+
+def path():
+    return QMetaObject.invokeMethod(root, "currentPath", Qt.DirectConnection, Q_RETURN_ARG("QVariant"))
+
+
+before = path()
+side_button(Qt.BackButton)
+after_back = path()
+side_button(Qt.ForwardButton)
+after_fwd = path()
+print("side buttons:", before, "->", after_back, "->", after_fwd)
+if not (before.endswith("/Downloads") and after_back.endswith("/renders") and after_fwd == before):
+    warnings.append(f"mouse side buttons did not navigate: {before} -> {after_back} -> {after_fwd}")
 
 if warnings:
     print("QML warnings:", *warnings, sep="\n  ")

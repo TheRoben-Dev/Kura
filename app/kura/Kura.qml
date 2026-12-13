@@ -63,7 +63,10 @@ FocusScope {
 
     Keys.onPressed: ev => {
         const ctrl = ev.modifiers & Qt.ControlModifier, alt = ev.modifiers & Qt.AltModifier
-        if (alt && ev.key === Qt.Key_Left) { back(); ev.accepted = true }
+        // Some mice and keyboards send dedicated Back/Forward keys.
+        if (ev.key === Qt.Key_Back) { back(); ev.accepted = true }
+        else if (ev.key === Qt.Key_Forward) { forward(); ev.accepted = true }
+        else if (alt && ev.key === Qt.Key_Left) { back(); ev.accepted = true }
         else if (alt && ev.key === Qt.Key_Right) { forward(); ev.accepted = true }
         else if (ctrl && ev.key === Qt.Key_L) { pathBar.edit(); ev.accepted = true }
         else if (ctrl && ev.key === Qt.Key_B) { root.showSidebar = !root.showSidebar; ev.accepted = true }
@@ -71,6 +74,14 @@ FocusScope {
     }
 
     Rectangle { anchors.fill: parent; color: root.theme.paper }
+
+    // Mouse side buttons (buttons 8/9) anywhere in the window. Child handlers
+    // only take the left button, so these presses reach the root.
+    TapHandler {
+        acceptedButtons: Qt.BackButton | Qt.ForwardButton
+        gesturePolicy: TapHandler.WithinBounds
+        onTapped: (point, button) => button === Qt.ForwardButton ? root.forward() : root.back()
+    }
 
     ColumnLayout {
         anchors.fill: parent
