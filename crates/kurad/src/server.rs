@@ -2,11 +2,12 @@
 //! plus unsolicited `{"event":...}` lines for open folders that change.
 
 use crate::dirmodel::DirModel;
+use crate::jobs::Jobs;
 use crate::{fs as kfs, snapshots};
 use futures_util::StreamExt;
 use inotify::{EventMask, Inotify, WatchDescriptor, WatchMask, Watches};
 use kura_proto::{
-    Call, DirPage, DirView, ErrorCode, Event, Outcome, Pong, Request, Response, RpcError, Sort,
+    Call, DirPage, DirView, ErrorCode, Event, Op, Outcome, Pong, Request, Response, RpcError, Sort,
     PROTOCOL_VERSION,
 };
 use std::collections::{HashMap, HashSet};
@@ -25,12 +26,25 @@ const MAX_LINE: usize = 1 << 20;
 #[derive(Debug, Clone)]
 pub struct Context {
     pub snapper_config_dir: PathBuf,
+    /// File ops and the undo journal, shared by every connection.
+    pub jobs: Arc<Jobs>,
+}
+
+impl Context {
+    /// For tests: no snapper configs, undo journal kept in memory only.
+    pub fn isolated(snapper_config_dir: PathBuf) -> Self {
+        Self {
+            snapper_config_dir,
+            jobs: Arc::new(Jobs::new(None)),
+        }
+    }
 }
 
 impl Default for Context {
     fn default() -> Self {
         Self {
             snapper_config_dir: snapshots::SNAPPER_CONFIG_DIR.into(),
+            jobs: Arc::new(Jobs::new(Some(crate::jobs::default_journal_path()))),
         }
     }
 }
@@ -166,7 +180,26 @@ async fn handle_conn(stream: UnixStream, ctx: Arc<Context>) -> io::Result<()> {
     let conn: Shared = Arc::new(Mutex::new(Conn::new(watches)));
     let watcher = events.map(|ev| tokio::spawn(watch_loop(ev, conn.clone(), tx.clone())));
 
+    // Op progress and results go to every client.
+    let mut op_events = ctx.jobs.subscribe();
+    let op_tx = tx.clone();
+    let forwarder = tokio::spawn(async move {
+        loop {
+            match op_events.recv().await {
+                Ok(l) => {
+                    if op_tx.send(l).is_err() {
+                        return;
+                    }
+                }
+                // A slow client misses some progress ticks; that's fine.
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(_) => return,
+            }
+        }
+    });
+
     let res = read_loop(rd, &ctx, &conn, &tx).await;
+    forwarder.abort();
     if let Some(w) = watcher {
         w.abort();
     }
@@ -296,6 +329,7 @@ fn io_err(e: io::Error) -> RpcError {
     let code = match e.kind() {
         io::ErrorKind::NotFound => ErrorCode::NotFound,
         io::ErrorKind::PermissionDenied => ErrorCode::PermissionDenied,
+        io::ErrorKind::AlreadyExists => ErrorCode::AlreadyExists,
         _ => ErrorCode::Io,
     };
     RpcError {
@@ -318,6 +352,13 @@ pub async fn dispatch(req: Request, ctx: &Arc<Context>, conn: &Shared) -> Respon
     Response {
         id: req.id,
         outcome,
+    }
+}
+
+fn bad(message: &str) -> RpcError {
+    RpcError {
+        code: ErrorCode::BadRequest,
+        message: message.into(),
     }
 }
 
@@ -377,6 +418,32 @@ fn run(call: Call, ctx: &Context, conn: &Shared) -> Result<serde_json::Value, Rp
         Call::Places => Ok(to_value(crate::places::places())),
         Call::Devices => Ok(to_value(crate::places::devices())),
         Call::GitStatus { path } => Ok(to_value(crate::places::git_status(&path))),
+        Call::OpStart(op) => {
+            let empty = match &op {
+                Op::Copy { sources, .. } | Op::Move { sources, .. } => sources.is_empty(),
+                Op::Trash { paths } => paths.is_empty(),
+                Op::Rename { .. } | Op::Mkdir { .. } => false,
+            };
+            if empty {
+                return Err(bad("nothing to do: no paths given"));
+            }
+            Ok(to_value(ctx.jobs.start(op)))
+        }
+        Call::OpCancel { op } => {
+            if ctx.jobs.cancel(op) {
+                Ok(serde_json::Value::Null)
+            } else {
+                Err(RpcError {
+                    code: ErrorCode::NotFound,
+                    message: format!("no running op {op}"),
+                })
+            }
+        }
+        Call::Undo => ctx.jobs.undo().map(to_value).ok_or_else(|| RpcError {
+            code: ErrorCode::NotFound,
+            message: "nothing to undo".into(),
+        }),
+        Call::Ops => Ok(to_value(ctx.jobs.running())),
         Call::CloseDir { handle } => {
             let mut c = conn.lock().expect("conn lock");
             if c.close(handle) {
